@@ -725,3 +725,117 @@ def test_out_of_tries_column_and_old_files():
     old = Step.from_dict({"id": "L", "type": "loop", "name": "OK?", "next": "X", "tries": "2", "out": "Y"})
     assert (old.next, old.no, old.out) == ("", "X", "Y")
     assert Step.from_dict({"id": "C", "type": "sequential", "next": "X"}).next == "X"
+
+
+# ---------------------------------------------------------------- horizontal layout
+
+from workflowgen.diagram import HORIZONTAL, VERTICAL
+
+
+def test_horizontal_layout_runs_left_to_right():
+    steps = sample_steps()
+    d = Diagram()
+    d.direction = HORIZONTAL
+    d.sync(steps, relayout_all=True)
+    n = d.nodes
+    # Main line on one row, flowing right; the "No" branch goes below instead of to the right.
+    assert n["S1"].y == n["S2"].y == n["S3"].y == n["S4"].y == n["S5"].y
+    assert n["S1"].x < n["S2"].x < n["S3"].x < n["S4"].x < n["S5"].x
+    assert n["S6"].y > n["S3"].y
+    # Arrows on the main line are straight horizontal lines between the shapes.
+    scene = build_scene(steps, d)
+    line = next(i for i in scene.items if isinstance(i, LineItem) and i.owner == ("edge", "S1->S2:next"))
+    assert line.points[0][1] == line.points[-1][1] == n["S1"].y
+    assert line.points[0][0] < line.points[-1][0]
+    # The loop back (S6 -> S2) avoids every other shape.
+    from workflowgen.scene import _segment_hits
+    loop = next(i for i in scene.items if isinstance(i, LineItem) and i.owner == ("edge", "S6->S2:next"))
+    for sid in ("S3", "S4", "S5"):
+        st = d.node_style(n[sid], next(s for s in steps if s.id == sid))
+        box = (n[sid].x - st.w / 2, n[sid].y - st.h / 2, n[sid].x + st.w / 2, n[sid].y + st.h / 2)
+        assert not any(_segment_hits(p, q, box) for p, q in zip(loop.points, loop.points[1:]))
+
+
+def test_threads_stack_below_each_other_when_horizontal():
+    steps = thread_steps()
+    d = Diagram()
+    d.direction = HORIZONTAL
+    d.sync(steps, relayout_all=True)
+    main = [d.nodes[s.id].y for s in steps if s.id.startswith("S")]
+    others = [d.nodes[s.id].y for s in steps if not s.id.startswith("S")]
+    assert min(others) > max(main)
+
+
+def test_direction_saved_and_kept_by_generate(tmp_path):
+    steps = sample_steps()
+    d = Diagram.generate(steps)
+    assert d.direction == VERTICAL
+    d.direction = HORIZONTAL
+    assert Diagram.generate(steps, previous=d).direction == HORIZONTAL
+    path = tmp_path / "h.json"
+    storage.save_table(path, steps, d)
+    assert storage.load_table(path)[1].direction == HORIZONTAL
+    assert Diagram.from_dict({"nodes": {}}).direction == VERTICAL  # older files
+
+
+def test_label_of_upward_arrow_sits_above_its_start():
+    steps = retry_steps()
+    d = Diagram()
+    d.direction = HORIZONTAL
+    d.sync(steps, relayout_all=True)
+    scene = build_scene(steps, d)
+    line = next(i for i in scene.items if isinstance(i, LineItem) and i.owner == ("edge", "S3->S2:no"))
+    label = next(i for i in scene.items if isinstance(i, TextItem) and i.owner == ("edge", "S3->S2:no"))
+    (x0, y0), (x1, y1) = line.points[:2]
+    assert y1 < y0 and label.y < y0  # leaves upwards, label above the shape edge
+
+
+# ---------------------------------------------------------------- fine-tuned arrows
+
+from workflowgen.scene import apply_bends, route_signature
+
+
+def test_apply_bends_shifts_segments_and_keeps_ends():
+    pts = [(0, 0), (0, 50), (100, 50), (100, 100)]  # down, across, down
+    assert route_signature(pts) == "vhv"
+    moved, handles = apply_bends(pts, [0, 20, 0])  # middle segment 20 lower
+    assert moved == [(0, 0), (0, 70), (100, 70), (100, 100)]
+    assert [(i, d) for i, _, _, d in handles] == [(0, "v"), (1, "h"), (2, "v")]
+    assert handles[1][1:3] == (50, 70)
+    # An end segment shifted sideways gets a short jog so it still leaves its shape.
+    moved, _ = apply_bends(pts, [10, 0, 0])
+    assert moved[0] == (0, 0) and moved[1] == (0, 15) and moved[2] == (10, 15) and moved[-1] == (100, 100)
+    for (x0, y0), (x1, y1) in zip(moved, moved[1:]):
+        assert x0 == x1 or y0 == y1  # stays orthogonal
+    # A straight arrow can be pushed aside too.
+    moved, _ = apply_bends([(0, 0), (0, 100)], [25])
+    assert moved == [(0, 0), (0, 15), (25, 15), (25, 85), (0, 85), (0, 100)]
+    assert route_signature([(0, 0), (30, 40)]) == "" and apply_bends([(0, 0), (30, 40)], [5])[1] == []
+
+
+def test_edge_adjustment_applies_only_to_matching_route(tmp_path):
+    steps = sample_steps()
+    d = Diagram.generate(steps)
+    key = "S6->S2:next"
+
+    def loop_line():
+        return next(i for i in build_scene(steps, d).items if isinstance(i, LineItem) and i.owner == ("edge", key))
+
+    auto = loop_line()
+    view = d.edge_view(key)
+    view.bends, view.route = [0.0, 40.0, 0.0], auto.route
+    view.label_dx = 5
+    assert loop_line().points[1][0] == auto.points[1][0] + 40
+    # Saved and loaded with the diagram; survives sync (not a default view any more).
+    d.sync(steps)
+    path = tmp_path / "a.json"
+    storage.save_table(path, steps, d)
+    loaded = storage.load_table(path)[1].edges[key]
+    assert (loaded.bends, loaded.route, loaded.label_dx) == ([0.0, 40.0, 0.0], auto.route, 5)
+    # If the automatic route changes shape, the stale adjustment is ignored instead of bending it oddly.
+    view.route = "hv"
+    assert loop_line().points == auto.points
+    # Generate (fresh layout) resets paths but keeps labels and colours.
+    view.route, view.color = auto.route, "#ff0000"
+    fresh = Diagram.generate(steps, previous=d).edges[key]
+    assert not fresh.has_adjusted_path() and fresh.color == "#ff0000"

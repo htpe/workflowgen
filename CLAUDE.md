@@ -56,6 +56,11 @@ The data flows in one direction: **table → diagram state → scene → rendere
   the user moved: `sync()` (called after every table edit) re-places only unpinned nodes, and `Diagram.generate()`
   unpins everything but keeps styles. When a step ID changes, call both `model.rename_step` and
   `Diagram.rename_node`.
+  `Diagram.direction` is `VERTICAL` (top to bottom, the default) or `HORIZONTAL` (left to right; threads stack
+  downwards). It is saved under `"direction"` in JSON. There is only one top-to-bottom layout and router: for
+  horizontal diagrams, `sync` and `build_scene` swap x↔y and w↔h, lay out or route, and swap the results back
+  (hexagons become `"vhexagon"` in that swapped space). Keep new layout and routing code top-to-bottom only, and
+  make label placement work for arrows that leave in any direction.
 - `scene.py`: `build_scene` produces backend-neutral `ShapeItem`/`LineItem`/`TextItem` objects, each tagged with an
   owner (`("node", id)` or `("edge", key)`). It handles edge routing: elbows going down, side-by-side straight
   lines, and loop-backs via `_loop_route`. Loops are routed *after* all other edges. They try side detours and then
@@ -63,6 +68,13 @@ The data flows in one direction: **table → diagram state → scene → rendere
   placed (`_runs_along`; crossing is allowed). It also wraps text and places labels. Arrow labels go next to the
   arrow's *start*, never mid-segment, because mid-segment they can land on a crossing arrow and look like that
   arrow's label.
+  Arrows fine-tuned by hand: `EdgeView.bends` holds a sideways shift for each segment of the *automatic* route,
+  and `EdgeView.route` holds that route's segment directions (`route_signature`, e.g. `"hvh"`). `apply_bends`
+  only applies them while the signature still matches, so a stale adjustment is ignored rather than drawn wrong.
+  Shifted end segments get a `BEND_STUB` jog, so arrows still leave and enter their shapes. The shifts are
+  relative, so they survive shapes being moved; `Diagram.generate` resets them (`reset_path`). `label_dx`/`label_dy`
+  move a label by hand. In the app, a selected arrow shows square handles (`("bend", index)` owners), and label
+  text items carry the extra canvas tag `"label"`.
 - Four renderers draw the same scene, so a visual change belongs in `scene.py`, not in a renderer:
   - the Tk canvas (`app.py::_redraw`), which redraws everything on every change;
   - PNG (`export.render_png`, Pillow);

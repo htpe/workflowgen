@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, field
+from types import SimpleNamespace
 
 from .diagram import Diagram
 from .model import Step, build_edges, default_edge_label, display_text
@@ -41,6 +42,8 @@ class LineItem:
     width: float
     owner: Owner
     arrow: bool = True
+    route: str = ""  # segment directions of the automatic route ("h"/"v"; "" = can't be fine-tuned)
+    handles: list = field(default_factory=list)  # [(segment index, x, y, "h" or "v")] to drag segments
 
 
 @dataclass
@@ -52,6 +55,7 @@ class TextItem:
     size: int
     owner: Owner
     anchor: str = "center"  # "center" or "w" (left edge, vertically centred)
+    is_label: bool = False  # an arrow's label (can be dragged)
 
 
 @dataclass
@@ -91,6 +95,8 @@ def boundary_point(kind: str, cx: float, cy: float, w: float, h: float, tx: floa
         t = 1 / (abs(dx) / a + abs(dy) / b)
     elif kind == "hexagon":
         return _ray_exit(hexagon_points(cx, cy, w, h), cx, cy, dx, dy)
+    elif kind == "vhexagon":  # a hexagon seen with x and y swapped (horizontal layouts route that way)
+        return _ray_exit([(py, px) for px, py in hexagon_points(cy, cx, h, w)], cx, cy, dx, dy)
     else:
         t = min(a / abs(dx) if dx else math.inf, b / abs(dy) if dy else math.inf)
     return cx + dx * t, cy + dy * t
@@ -200,6 +206,78 @@ def _loop_route(a, sa, b, sb, obstacles: list[Box],
     return side_entry(right + LOOP_GAP)
 
 
+BEND_STUB = 15.0  # length of the piece kept at a shape when an arrow's end segment is shifted sideways
+
+
+def route_signature(points: list[Point]) -> str:
+    """Directions of the segments ("h"/"v"), or "" if a segment is diagonal or two in a row run the same way."""
+    sig = ""
+    for (x0, y0), (x1, y1) in zip(points, points[1:]):
+        if abs(y1 - y0) < 0.5:
+            d = "h"
+        elif abs(x1 - x0) < 0.5:
+            d = "v"
+        else:
+            return ""
+        if sig and sig[-1] == d and len(points) > 2:
+            return ""
+        sig += d
+    return sig
+
+
+def apply_bends(points: list[Point], bends: list[float]) -> tuple[list[Point], list[tuple[int, float, float, str]]]:
+    """Shift each segment sideways by ``bends[i]`` (y for "h" segments, x for "v").
+
+    Corners move so that the path stays orthogonal; the end points stay on
+    their shapes, so a shifted first/last segment gets a short jog
+    (``BEND_STUB``) next to its shape. Returns the new points and a drag
+    handle (segment index, x, y, direction) at the middle of each segment.
+    """
+    sig = route_signature(points)
+    if not sig:
+        return points, []
+    n = len(sig)
+    offsets = [(bends[i] if i < len(bends) else 0.0) for i in range(n)]
+    # The line each segment lies on after the shift.
+    lines = [points[i][1] + offsets[i] if d == "h" else points[i][0] + offsets[i] for i, d in enumerate(sig)]
+
+    def corner(k: int) -> Point:  # between segment k-1 and k
+        if sig[k - 1] == "h":
+            return (lines[k], lines[k - 1])
+        return (lines[k - 1], lines[k])
+
+    def stub(p: Point, q: Point) -> Point:  # point on p->q, a little away from p
+        length = math.hypot(q[0] - p[0], q[1] - p[1]) or 1.0
+        t = min(BEND_STUB, length / 3) / length
+        return (p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t)
+
+    def shifted(p: Point, i: int) -> Point:
+        return (p[0], lines[i]) if sig[i] == "h" else (lines[i], p[1])
+
+    # Each segment i is rebuilt from where it starts to where it ends on its shifted line.
+    out: list[Point] = [points[0]]
+    handles = []
+    for i in range(n):
+        if i == 0 and offsets[0]:
+            s = stub(points[0], points[1])
+            out += [s, shifted(s, 0)]
+        start = out[-1]
+        if i == n - 1:
+            end_point = points[-1]
+            if offsets[i]:
+                s = stub(points[-1], points[-2])
+                seg_end = shifted(s, i)
+                out += [seg_end, s, end_point]
+            else:
+                seg_end = end_point
+                out.append(end_point)
+        else:
+            seg_end = corner(i + 1)
+            out.append(seg_end)
+        handles.append((i, (start[0] + seg_end[0]) / 2, (start[1] + seg_end[1]) / 2, sig[i]))
+    return out, handles
+
+
 def _route(kind_a, a, sa, kind_b, b, sb, edge_kind: str) -> list[Point]:
     """Route a non-loop edge (``build_scene`` sends loop-backs to ``_loop_route``)."""
     ax, ay, bx, by = a.x, a.y, b.x, b.y
@@ -237,26 +315,40 @@ def build_scene(steps: list[Step], diagram: Diagram) -> Scene:
         v = diagram.nodes[sid]
         boxes[sid] = (v.x - st.w / 2, v.y - st.h / 2, v.x + st.w / 2, v.y + st.h / 2)
 
+    # Routing works top to bottom. A horizontal (left-to-right) diagram is routed
+    # with x and y swapped (and width and height), and the points swapped back.
+    flip = diagram.horizontal
+    if flip:
+        pos = {sid: SimpleNamespace(x=v.y, y=v.x) for sid, v in diagram.nodes.items() if sid in styles}
+        dims = {sid: SimpleNamespace(w=st.h, h=st.w) for sid, st in styles.items()}
+        route_boxes = {sid: (b[1], b[0], b[3], b[2]) for sid, b in boxes.items()}
+    else:
+        pos, dims, route_boxes = diagram.nodes, styles, boxes
+
+    def route_kind(sid: str) -> str:
+        kind = shape_kind(by_id[sid].type)
+        return "vhexagon" if flip and kind == "hexagon" else kind
+
     # Route ordinary edges first, then loop-backs, so loops can avoid running
     # along arrows that are already placed.
     edges = build_edges(list(by_id.values()))
     routes: dict[str, list[Point]] = {}
     loops = []
     for edge in edges:
-        a, b = diagram.nodes[edge.src], diagram.nodes[edge.dst]
-        sa, sb = styles[edge.src], styles[edge.dst]
+        a, b = pos[edge.src], pos[edge.dst]
+        sa, sb = dims[edge.src], dims[edge.dst]
         if _is_loop(a, sa, b, sb):
             loops.append(edge)
         else:
-            routes[edge.key] = _route(shape_kind(by_id[edge.src].type), a, sa,
-                                      shape_kind(by_id[edge.dst].type), b, sb, edge.kind)
+            routes[edge.key] = _route(route_kind(edge.src), a, sa, route_kind(edge.dst), b, sb, edge.kind)
     placed = [seg for pts in routes.values() for seg in zip(pts, pts[1:])]
     for edge in loops:
-        others = [box for sid, box in boxes.items() if sid not in (edge.src, edge.dst)]
-        pts = _loop_route(diagram.nodes[edge.src], styles[edge.src], diagram.nodes[edge.dst], styles[edge.dst],
-                          others, placed)
+        others = [box for sid, box in route_boxes.items() if sid not in (edge.src, edge.dst)]
+        pts = _loop_route(pos[edge.src], dims[edge.src], pos[edge.dst], dims[edge.dst], others, placed)
         routes[edge.key] = pts
         placed.extend(zip(pts, pts[1:]))
+    if flip:
+        routes = {key: [(y, x) for x, y in pts] for key, pts in routes.items()}
 
     labels: list[TextItem] = []
     ds = diagram.style
@@ -266,7 +358,12 @@ def build_scene(steps: list[Step], diagram: Diagram) -> Scene:
         own_color = view.color if view and view.color else None
         color = own_color or ds.edge_color
         owner = ("edge", edge.key)
-        scene.items.append(LineItem(points, color, EDGE_WIDTH, owner))
+        sig = route_signature(points)
+        if view and view.bends and view.route == sig:
+            points, handles = apply_bends(points, view.bends)
+        else:
+            handles = apply_bends(points, [])[1]
+        scene.items.append(LineItem(points, color, EDGE_WIDTH, owner, route=sig, handles=handles))
         label = view.label if view and view.label is not None else default_edge_label(edge.kind, by_id[edge.src])
         if label:
             # An arrow's own colour also colours its label; otherwise the style's label colour.
@@ -283,10 +380,13 @@ def build_scene(steps: list[Step], diagram: Diagram) -> Scene:
                 direction = 1 if x1 >= x0 else -1
                 offset = text_w / 2 + 8 if seg >= text_w + 16 else seg / 2
                 pos = (x0 + direction * offset, y0 - 4 - half)
-                labels.append(TextItem(pos[0], pos[1], lines, label_color, size, owner))
-            else:  # vertical: label to the right, near the start
-                pos = (x0 + 6, y0 + min(4 + len(lines) * size * LINE_HEIGHT / 2, abs(y1 - y0) / 2))
-                labels.append(TextItem(pos[0], pos[1], lines, label_color, size, owner, "w"))
+                anchor = "center"
+            else:  # vertical: label to the right, near the start (above it when the arrow goes up)
+                direction = 1 if y1 >= y0 else -1
+                pos = (x0 + 6, y0 + direction * min(4 + len(lines) * size * LINE_HEIGHT / 2, abs(y1 - y0) / 2))
+                anchor = "w"
+            dx, dy = (view.label_dx, view.label_dy) if view else (0.0, 0.0)
+            labels.append(TextItem(pos[0] + dx, pos[1] + dy, lines, label_color, size, owner, anchor, is_label=True))
     scene.items.extend(labels)
 
     for sid, step in by_id.items():

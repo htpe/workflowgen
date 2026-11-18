@@ -6,7 +6,7 @@ from pathlib import Path
 from tkinter import colorchooser, filedialog, messagebox, simpledialog, ttk
 
 from . import export, storage
-from .diagram import Diagram, DiagramStyle, NodeView
+from .diagram import HORIZONTAL, VERTICAL, Diagram, DiagramStyle, NodeView
 from .history import History
 from .model import (CONDITION, END, FIELDS, LOOP, NO_TARGET, SEQUENTIAL, START, STEP_TYPES, TARGET_FIELDS, Step,
                     add_connection,
@@ -35,6 +35,8 @@ THREAD_TINTS = ("#eef6ff", "#fff4e5", "#f1f8e9", "#fce4ec", "#ede7f6", "#e0f7fa"
 MIN_ZOOM, MAX_ZOOM = 0.25, 4.0
 SCROLL_MARGIN = 60  # extra scroll space around the drawing, in screen pixels
 HANDLE_RADIUS = 6
+BEND_HANDLE = 4  # half size of the square segment handles on a selected arrow (screen pixels)
+BEND_SNAP = 4  # a segment dragged back within this distance of its automatic place snaps back
 
 
 def _is_text_widget(widget) -> bool:
@@ -217,6 +219,8 @@ class WorkflowApp:
         self._drag: tuple[float, float] | None = None  # last pointer position (model coords)
         self._drag_moved = False
         self._connect_from: str | None = None  # step id while dragging a new connection
+        self._edge_drag: dict | None = None  # dragging a segment ("bend") or the label of the selected arrow
+        self._sel_line: LineItem | None = None  # the selected arrow as last drawn
         self._cell_editor: tk.Widget | None = None
         self._tag_owner: dict[str, tuple[str, str]] = {}
         self._scrollregion = (0.0, 0.0, 1.0, 1.0)
@@ -264,6 +268,12 @@ class WorkflowApp:
         diagram_menu = tk.Menu(menubar, tearoff=False)
         diagram_menu.add_command(label="Generate workflow", accelerator="F5", command=self.generate)
         diagram_menu.add_command(label="Style…", command=self.edit_style)
+        self.direction_var = tk.StringVar(value=VERTICAL)
+        layout_menu = tk.Menu(diagram_menu, tearoff=False)
+        for value, text in ((VERTICAL, "Top to bottom"), (HORIZONTAL, "Left to right")):
+            layout_menu.add_radiobutton(label=text, value=value, variable=self.direction_var,
+                                        command=lambda v=value: self.set_direction(v))
+        diagram_menu.add_cascade(label="Layout", menu=layout_menu)
         diagram_menu.add_separator()
         diagram_menu.add_command(label="Zoom in", accelerator="Ctrl++", command=self.zoom_in)
         diagram_menu.add_command(label="Zoom out", accelerator="Ctrl+-", command=self.zoom_out)
@@ -362,6 +372,10 @@ class WorkflowApp:
         ttk.Button(toolbar, text="+", width=3, command=self.zoom_in).pack(side=tk.LEFT)
         ttk.Button(toolbar, text="100%", width=6, command=lambda: self.set_zoom(1.0)).pack(side=tk.LEFT, padx=(6, 0))
         ttk.Button(toolbar, text="Fit", width=5, command=self.fit).pack(side=tk.LEFT, padx=(3, 0))
+        ttk.Label(toolbar, text="   Layout").pack(side=tk.LEFT)
+        for value, text in ((VERTICAL, "↓ Top to bottom"), (HORIZONTAL, "→ Left to right")):
+            ttk.Radiobutton(toolbar, text=text, value=value, variable=self.direction_var, style="Toolbutton",
+                            command=lambda v=value: self.set_direction(v)).pack(side=tk.LEFT, padx=(3, 0))
         ttk.Label(toolbar, foreground="#555", text=(
             "   Drag a selected shape's blue handle onto another shape to connect them · "
             "right-click empty space to add a step")).pack(side=tk.LEFT)
@@ -753,7 +767,9 @@ class WorkflowApp:
         if record:
             self._checkpoint()
         if not self.steps:
+            direction = self.diagram.direction if self.diagram is not None else VERTICAL
             self.diagram = Diagram()
+            self.diagram.direction = direction
         else:
             self.diagram = Diagram.generate(self.steps, previous=self.diagram)
         self.selected = None
@@ -769,6 +785,20 @@ class WorkflowApp:
         if dialog.result is not None:
             self.apply_style(dialog.result)
 
+    def set_direction(self, direction: str) -> None:
+        """Diagram → Layout: flow top to bottom or left to right. Re-places every shape."""
+        if self.diagram is None:
+            self.diagram = Diagram()
+        if self.diagram.direction == direction:
+            return
+        self._checkpoint()
+        self.diagram.direction = direction
+        self.diagram.sync(self.steps, relayout_all=True)  # positions from the other direction make no sense
+        self._after_adjust()
+        self.root.after_idle(lambda: self.fit(max_zoom=1.0))
+        text = "left to right" if direction == HORIZONTAL else "top to bottom"
+        self._set_status(f"Layout: {text} (Ctrl+Z to undo).")
+
     def apply_style(self, style: DiagramStyle) -> None:
         if self.diagram is None or style.to_dict() == self.diagram.style.to_dict():
             return
@@ -782,6 +812,8 @@ class WorkflowApp:
         c = self.canvas
         c.delete("all")
         self._tag_owner.clear()
+        # Keep the Layout menu and toolbar in step after undo, open, new.
+        self.direction_var.set(self.diagram.direction if self.diagram is not None else VERTICAL)
         if self.diagram is None:
             return
         z = self.zoom
@@ -800,6 +832,7 @@ class WorkflowApp:
             return [v * z for p in points for v in p]
 
         selected_shape = None
+        self._sel_line = None
         for item in scene.items:
             tag = tag_for(item.owner)
             is_sel = item.owner == self.selected
@@ -808,6 +841,8 @@ class WorkflowApp:
                               width=max(1.0, (item.width + (1.5 if is_sel else 0)) * z), tags=(tag,),
                               arrow=tk.LAST if item.arrow else tk.NONE,
                               arrowshape=(ARROW_LENGTH * z, ARROW_LENGTH * z, ARROW_HALF_WIDTH * z))
+                if is_sel:
+                    self._sel_line = item
             elif isinstance(item, ShapeItem):
                 width = max(1.0, item.width * z)
                 if item.kind == "oval":
@@ -823,7 +858,8 @@ class WorkflowApp:
                 color = SELECT_COLOR if is_sel and item.owner[0] == "edge" else item.color
                 for i, line in enumerate(item.lines):
                     c.create_text(item.x * z, (top + i * line_h) * z, text=line, fill=color,
-                                  font=("Helvetica", -max(1, round(item.size * z))), anchor=item.anchor, tags=(tag,))
+                                  font=("Helvetica", -max(1, round(item.size * z))), anchor=item.anchor,
+                                  tags=(tag, "label") if item.is_label else (tag,))
         if selected_shape is not None:
             xs = [p[0] * z for p in selected_shape.points]
             ys = [p[1] * z for p in selected_shape.points]
@@ -837,6 +873,14 @@ class WorkflowApp:
                 c.create_oval(hx - HANDLE_RADIUS, hy - HANDLE_RADIUS, hx + HANDLE_RADIUS, hy + HANDLE_RADIUS,
                               fill=SELECT_COLOR, outline="white", width=1.5, tags=(handle_tag,))
                 c.create_text(hx, hy, text="+", fill="white", font=("Helvetica", -11, "bold"), tags=(handle_tag,))
+        if self._sel_line is not None:
+            # Square handles in the middle of each segment of the selected arrow: drag to move it sideways.
+            for i, hx, hy, _direction in self._sel_line.handles:
+                bend_tag = f"bend{i}"
+                self._tag_owner[bend_tag] = ("bend", str(i))
+                r = BEND_HANDLE
+                c.create_rectangle(hx * z - r, hy * z - r, hx * z + r, hy * z + r, fill="white",
+                                   outline=SELECT_COLOR, width=1.5, tags=(bend_tag,))
         self._scene_bounds = scene.bounds()
         if update_scroll:
             bx0, by0, bx1, by1 = self._scene_bounds
@@ -926,12 +970,66 @@ class WorkflowApp:
             self.canvas.create_line(cx, cy, cx, cy, fill=SELECT_COLOR, width=2, dash=(6, 4), arrow=tk.LAST,
                                     tags=("rubber",))
             return
+        if owner and owner[0] == "bend":
+            self._start_bend_drag(int(owner[1]), event)
+            return
+        if owner and owner[0] == "edge" and self._label_at(cx, cy):
+            if owner != self.selected:
+                self._select(owner)
+            view = self.diagram.edges.get(owner[1])
+            self._edge_drag = {"kind": "label", "key": owner[1], "start": self._model_xy(event),
+                               "orig": (view.label_dx, view.label_dy) if view else (0.0, 0.0)}
+            self._drag_moved = False
+            return
         self._drag = self._model_xy(event) if owner and owner[0] == "node" else None
         self._drag_moved = False
         if owner != self.selected:
             self._select(owner)
 
+    def _label_at(self, x: float, y: float) -> bool:
+        """Is the topmost item at canvas coords (x, y) an arrow label?"""
+        for item in reversed(self.canvas.find_overlapping(x - 3, y - 3, x + 3, y + 3)):
+            tags = self.canvas.gettags(item)
+            if any(t in self._tag_owner for t in tags):
+                return "label" in tags
+        return False
+
+    def _start_bend_drag(self, index: int, event) -> None:
+        line = self._sel_line
+        if line is None or not self.selected or self.selected[0] != "edge" or index >= len(line.route):
+            return
+        key = self.selected[1]
+        view = self.diagram.edges.get(key)
+        bends = list(view.bends) if view and view.route == line.route else []
+        bends += [0.0] * (len(line.route) - len(bends))
+        self._edge_drag = {"kind": "bend", "key": key, "index": index, "direction": line.route[index],
+                           "route": line.route, "start": self._model_xy(event), "bends": bends}
+        self._drag_moved = False
+
+    def _drag_edge(self, event) -> None:
+        d = self._edge_drag
+        x, y = self._model_xy(event)
+        sx, sy = d["start"]
+        if not self._drag_moved:
+            if abs(x - sx) + abs(y - sy) < 2 / self.zoom:  # ignore the jitter of a plain click
+                return
+            self._checkpoint()
+            self._drag_moved = True
+        view = self.diagram.edge_view(d["key"])
+        if d["kind"] == "bend":
+            bends = list(d["bends"])
+            value = bends[d["index"]] + ((y - sy) if d["direction"] == "h" else (x - sx))
+            bends[d["index"]] = 0.0 if abs(value) < BEND_SNAP else round(value)
+            view.bends, view.route = (bends, d["route"]) if any(bends) else ([], "")
+        else:
+            view.label_dx, view.label_dy = round(d["orig"][0] + x - sx), round(d["orig"][1] + y - sy)
+        self._set_dirty()
+        self._redraw(update_scroll=False)
+
     def _on_canvas_drag(self, event) -> None:
+        if self._edge_drag is not None:
+            self._drag_edge(event)
+            return
         if self._connect_from is not None:
             x0, y0, *_ = self.canvas.coords("rubber")
             self.canvas.coords("rubber", x0, y0, *self._canvas_xy(event))
@@ -951,6 +1049,13 @@ class WorkflowApp:
         self._redraw(update_scroll=False)
 
     def _on_canvas_release(self, event) -> None:
+        if self._edge_drag is not None:
+            moved, self._edge_drag = self._drag_moved, None
+            if moved:
+                self._redraw()
+                self._show_properties()  # enables "Reset path"
+                self._set_status("Arrow adjusted. Right-click it, then Reset arrow path, to go back to automatic.")
+            return
         if self._connect_from is not None:
             src = self._connect_from
             self._cancel_connect()
@@ -978,6 +1083,8 @@ class WorkflowApp:
 
     def _on_canvas_double_click(self, event) -> None:
         owner = self._owner_at(*self._canvas_xy(event))
+        if owner and owner[0] == "bend":
+            owner = self.selected
         if owner is None or owner[0] == "handle":
             return
         self._select(owner)
@@ -988,6 +1095,8 @@ class WorkflowApp:
 
     def _on_canvas_right_click(self, event) -> None:
         owner = self._owner_at(*self._canvas_xy(event))
+        if owner and owner[0] == "bend":
+            owner = self.selected
         menu = tk.Menu(self.root, tearoff=False)
         if owner is None or owner[0] == "handle":
             mx, my = self._model_xy(event)
@@ -1021,6 +1130,9 @@ class WorkflowApp:
                 menu.add_command(label="Edit label…", command=self._edit_edge_label)
                 menu.add_command(label="Colour…", command=self._pick_edge_color)
                 menu.add_command(label="Reset style", command=self._reset_edge)
+                view = self.diagram.edges.get(owner[1])
+                menu.add_command(label="Reset arrow path", command=self._reset_edge_path,
+                                 state=tk.NORMAL if view and view.has_adjusted_path() else tk.DISABLED)
                 menu.add_separator()
                 menu.add_command(label="Delete arrow", command=self._delete_selected_item)
         menu.tk_popup(event.x_root, event.y_root)
@@ -1233,6 +1345,16 @@ class WorkflowApp:
         src, _dst, kind = parse_edge_key(key)
         return default_edge_label(kind, self._step_by_id(src))
 
+    def _reset_edge_path(self) -> None:
+        """Back to the automatic route and label position (keeps label text and colours)."""
+        if not (self.selected and self.selected[0] == "edge"):
+            return
+        view = self.diagram.edges.get(self.selected[1])
+        if view is not None and view.has_adjusted_path():
+            self._checkpoint()
+            view.reset_path()
+            self._after_adjust()
+
     def _pick_edge_color(self) -> None:
         if not (self.selected and self.selected[0] == "edge"):
             return
@@ -1368,6 +1490,16 @@ class WorkflowApp:
                            self._pick_edge_color)
         ttk.Button(row, text="Reset style", command=self._reset_edge).pack(side=tk.LEFT, padx=(8, 4))
         ttk.Button(row, text="Delete arrow", command=self._delete_selected_item).pack(side=tk.LEFT)
+
+        row2 = ttk.Frame(self.props)
+        row2.pack(fill=tk.X, pady=(6, 0))
+        reset = ttk.Button(row2, text="Reset path", command=self._reset_edge_path)
+        reset.pack(side=tk.LEFT)
+        if not (view and view.has_adjusted_path()):
+            reset.state(["disabled"])
+        ttk.Label(row2, foreground="#555", text=(
+            "  Drag the white squares to move parts of the arrow sideways; drag the label to move it.")).pack(
+            side=tk.LEFT)
 
     # ------------------------------------------------------------- files
     def _set_dirty(self) -> None:

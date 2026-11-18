@@ -19,6 +19,11 @@ DEFAULT_EDGE_COLOR = "#455a64"
 DEFAULT_BACKGROUND = "#ffffff"
 DEFAULT_EDGE_LABEL_SIZE = 12
 
+# Layout directions: the flow runs down the page, or across it.
+VERTICAL = "vertical"  # top to bottom; threads side by side
+HORIZONTAL = "horizontal"  # left to right; threads one below the other
+DIRECTIONS = (VERTICAL, HORIZONTAL)
+
 
 @dataclass
 class DiagramStyle:
@@ -115,9 +120,22 @@ class EdgeView:
     label: str | None = None  # None = default ("Yes"/"No"/none)
     color: str | None = None  # None = diagram style's arrow colour
     label_size: int | None = None  # None = diagram style's label size
+    # Fine-tuned path: sideways shift of each segment of the automatic route, valid while that
+    # route still has the same segment directions (``route``, e.g. "vhv"); see ``scene.apply_bends``.
+    bends: list[float] = field(default_factory=list)
+    route: str = ""
+    label_dx: float = 0.0  # label moved by hand, relative to its automatic position
+    label_dy: float = 0.0
 
     def is_default(self) -> bool:
-        return self.label is None and self.color is None and self.label_size is None
+        return (self.label is None and self.color is None and self.label_size is None
+                and not self.has_adjusted_path())
+
+    def has_adjusted_path(self) -> bool:
+        return any(self.bends) or bool(self.label_dx or self.label_dy)
+
+    def reset_path(self) -> None:
+        self.bends, self.route, self.label_dx, self.label_dy = [], "", 0.0, 0.0
 
 
 def _from_dict(cls, data: dict):
@@ -130,6 +148,11 @@ class Diagram:
         self.nodes: dict[str, NodeView] = {}
         self.edges: dict[str, EdgeView] = {}
         self.style = DiagramStyle()
+        self.direction = VERTICAL
+
+    @property
+    def horizontal(self) -> bool:
+        return self.direction == HORIZONTAL
 
     def node_style(self, view: NodeView, step: Step) -> NodeStyle:
         """Resolved style of a shape as drawn (overrides > diagram style > built-in defaults)."""
@@ -141,11 +164,14 @@ class Diagram:
         diagram = cls()
         if previous:
             diagram.style = previous.style.copy()
+            diagram.direction = previous.direction
             for sid, view in previous.nodes.items():
                 kept = NodeView(**asdict(view))
                 kept.pinned = False
                 diagram.nodes[sid] = kept
             diagram.edges = {k: EdgeView(**asdict(v)) for k, v in previous.edges.items()}
+            for view in diagram.edges.values():  # a fresh layout also means fresh arrow paths
+                view.reset_path()
         diagram.sync(steps, relayout_all=True)
         return diagram
 
@@ -167,7 +193,12 @@ class Diagram:
         for sid, t in types.items():
             st = self.nodes[sid].style(t, names[sid], self.style)
             sizes[sid] = (st.w, st.h)
-        positions = auto_layout(valid_steps, edges, sizes)
+        if self.horizontal:
+            # Lay out top to bottom with width and height swapped, then turn the result on its side.
+            flipped = auto_layout(valid_steps, edges, {k: (h, w) for k, (w, h) in sizes.items()})
+            positions = {k: (y, x) for k, (x, y) in flipped.items()}
+        else:
+            positions = auto_layout(valid_steps, edges, sizes)
         for sid, view in self.nodes.items():
             if relayout_all or not view.pinned:
                 view.x, view.y = positions[sid]
@@ -193,6 +224,7 @@ class Diagram:
             "nodes": {k: asdict(v) for k, v in self.nodes.items()},
             "edges": {k: asdict(v) for k, v in self.edges.items() if not v.is_default()},
             "style": self.style.to_dict(),
+            "direction": self.direction,
         }
 
     @classmethod
@@ -202,4 +234,6 @@ class Diagram:
         diagram.edges = {k: _from_dict(EdgeView, v) for k, v in data.get("edges", {}).items()}
         if isinstance(data.get("style"), dict):  # older files have no style: built-in defaults
             diagram.style = DiagramStyle.from_dict(data["style"])
+        if data.get("direction") in DIRECTIONS:
+            diagram.direction = data["direction"]
         return diagram
