@@ -44,7 +44,9 @@ The data flows in one direction: **table → diagram state → scene → rendere
   `validate` through a local import, since layout imports model). It then
   places children under their parents and puts condition "No" branches to the right. The x positions are computed
   per thread, using only parents in the same thread; each thread's block is then shifted right of the previous one
-  (`THREAD_GAP`), main thread first. It uses fixed coordinates with no normalisation, so pinned and auto-placed nodes
+  (`THREAD_GAP`), main thread first. The gaps are parameters (`step_gap`, `branch_gap`, `thread_gap`). `Diagram.sync`
+  passes them in from `DiagramStyle`, which also holds `loop_gap` for `_loop_route`; the module constants are only
+  the defaults. It uses fixed coordinates with no normalisation, so pinned and auto-placed nodes
   stay in the same coordinate space.
 - `diagram.py`: `Diagram` holds a `NodeView` for each step ID, an `EdgeView` for each edge key (`"src->dst:kind"`)
   and a diagram-wide `DiagramStyle` (`diagram.style`: background, default font size and text colour, fills and

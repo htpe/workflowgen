@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field, fields
 
-from .layout import auto_layout
+from .layout import H_GAP, THREAD_GAP, V_GAP, auto_layout
 from .model import (CONDITION, END, LOOP, SEQUENTIAL, START, Step, build_edges, display_text, edge_key,
                     parse_edge_key)
 from .textfit import fitted_height
@@ -18,6 +18,7 @@ DEFAULT_FONT_SIZE = 13
 DEFAULT_EDGE_COLOR = "#455a64"
 DEFAULT_BACKGROUND = "#ffffff"
 DEFAULT_EDGE_LABEL_SIZE = 12
+DEFAULT_LOOP_GAP = 30
 
 # Layout directions: the flow runs down the page, or across it.
 VERTICAL = "vertical"  # top to bottom; threads side by side
@@ -35,6 +36,11 @@ class DiagramStyle:
     edge_color: str = DEFAULT_EDGE_COLOR
     edge_label_size: int = DEFAULT_EDGE_LABEL_SIZE
     edge_label_color: str | None = None  # None = same colour as the arrow
+    # Standard spacing used by the automatic layout (pixels at 100 %), whatever the layout direction.
+    step_gap: int = V_GAP  # between steps along the flow
+    branch_gap: int = H_GAP  # between shapes side by side (branches)
+    thread_gap: int = THREAD_GAP  # between threads
+    loop_gap: int = DEFAULT_LOOP_GAP  # how far loop-back arrows run from the shapes they pass
     fills: dict[str, str] = field(default_factory=lambda: dict(DEFAULT_FILL))
     outlines: dict[str, str] = field(default_factory=lambda: {t: DEFAULT_OUTLINE for t in DEFAULT_FILL})
     font_sizes: dict[str, int] = field(default_factory=dict)  # per step type; missing = ``font_size``
@@ -193,12 +199,14 @@ class Diagram:
         for sid, t in types.items():
             st = self.nodes[sid].style(t, names[sid], self.style)
             sizes[sid] = (st.w, st.h)
+        st = self.style
+        gaps = {"step_gap": st.step_gap, "branch_gap": st.branch_gap, "thread_gap": st.thread_gap}
         if self.horizontal:
             # Lay out top to bottom with width and height swapped, then turn the result on its side.
-            flipped = auto_layout(valid_steps, edges, {k: (h, w) for k, (w, h) in sizes.items()})
+            flipped = auto_layout(valid_steps, edges, {k: (h, w) for k, (w, h) in sizes.items()}, **gaps)
             positions = {k: (y, x) for k, (x, y) in flipped.items()}
         else:
-            positions = auto_layout(valid_steps, edges, sizes)
+            positions = auto_layout(valid_steps, edges, sizes, **gaps)
         for sid, view in self.nodes.items():
             if relayout_all or not view.pinned:
                 view.x, view.y = positions[sid]

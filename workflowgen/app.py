@@ -35,6 +35,13 @@ THREAD_TINTS = ("#eef6ff", "#fff4e5", "#f1f8e9", "#fce4ec", "#ede7f6", "#e0f7fa"
 MIN_ZOOM, MAX_ZOOM = 0.25, 4.0
 SCROLL_MARGIN = 60  # extra scroll space around the drawing, in screen pixels
 HANDLE_RADIUS = 6
+# Spacing settings in the style dialog: (DiagramStyle attribute, label, min, max).
+GAP_FIELDS = (
+    ("step_gap", "Between steps (along the flow)", 10, 400),
+    ("branch_gap", "Between shapes side by side (branches)", 10, 400),
+    ("thread_gap", "Between threads", 20, 600),
+    ("loop_gap", "Loop-back arrows, distance from shapes", 10, 200),
+)
 BEND_HANDLE = 4  # half size of the square segment handles on a selected arrow (screen pixels)
 BEND_SNAP = 4  # a segment dragged back within this distance of its automatic place snaps back
 
@@ -90,6 +97,7 @@ class StyleDialog(simpledialog.Dialog):
         self.label_size_var = tk.StringVar(value=str(self.style.edge_label_size))
         self.same_label_var = tk.BooleanVar(value=self.style.edge_label_color is None)
         self.type_font_vars = {t: tk.StringVar(value=str(self.style.font_sizes.get(t, ""))) for t in STEP_TYPES}
+        self.gap_vars = {attr: tk.StringVar(value=str(getattr(self.style, attr))) for attr, *_ in GAP_FIELDS}
         super().__init__(parent, "Diagram style")
 
     # --- widgets
@@ -153,6 +161,16 @@ class StyleDialog(simpledialog.Dialog):
         self._color_cell(arrows, 2, 1, lambda: s.style.edge_label_color or s.style.edge_color, set_label_color)
         ttk.Checkbutton(arrows, text="same as arrow", variable=self.same_label_var,
                         command=self._refresh).grid(row=2, column=2, sticky="w")
+
+        spacing = ttk.LabelFrame(master, text="Spacing (automatic layout, pixels at 100 %)", padding=6)
+        spacing.grid(row=3, column=0, sticky="ew", pady=(6, 0))
+        for row, (attr, text, lo, hi) in enumerate(GAP_FIELDS):
+            ttk.Label(spacing, text=text).grid(row=row, column=0, sticky="w", padx=(0, 8))
+            ttk.Spinbox(spacing, from_=lo, to=hi, increment=5, textvariable=self.gap_vars[attr], width=5).grid(
+                row=row, column=1, sticky="w", pady=1)
+        ttk.Label(spacing, foreground="#555", text=(
+            "Shapes you moved by hand stay where they are; F5 re-places everything.")).grid(
+            row=len(GAP_FIELDS), column=0, columnspan=2, sticky="w", pady=(4, 0))
         return first
 
     def buttonbox(self):
@@ -180,6 +198,11 @@ class StyleDialog(simpledialog.Dialog):
                 continue
             if size != self.style.font_size:
                 self.style.font_sizes[step_type] = size
+        for attr, _text, lo, hi in GAP_FIELDS:
+            try:
+                setattr(self.style, attr, max(lo, min(hi, int(float(self.gap_vars[attr].get())))))
+            except ValueError:
+                pass
         if self.same_label_var.get():
             self.style.edge_label_color = None
         return self.style.copy()
@@ -196,6 +219,8 @@ class StyleDialog(simpledialog.Dialog):
         self.label_size_var.set(str(self.style.edge_label_size))
         for var in self.type_font_vars.values():
             var.set("")
+        for attr, var in self.gap_vars.items():
+            var.set(str(getattr(self.style, attr)))
         self.same_label_var.set(True)
         self._refresh()
 

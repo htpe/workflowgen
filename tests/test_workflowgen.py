@@ -839,3 +839,66 @@ def test_edge_adjustment_applies_only_to_matching_route(tmp_path):
     view.route, view.color = auto.route, "#ff0000"
     fresh = Diagram.generate(steps, previous=d).edges[key]
     assert not fresh.has_adjusted_path() and fresh.color == "#ff0000"
+
+
+# ---------------------------------------------------------------- spacing
+
+from workflowgen.diagram import DiagramStyle
+
+
+def _gap_below(d, steps, a, b):
+    sa = d.node_style(d.nodes[a], next(s for s in steps if s.id == a))
+    sb = d.node_style(d.nodes[b], next(s for s in steps if s.id == b))
+    return (d.nodes[b].y - sb.h / 2) - (d.nodes[a].y + sa.h / 2)
+
+
+def test_spacing_from_diagram_style():
+    steps = sample_steps()
+    d = Diagram.generate(steps)
+    assert _gap_below(d, steps, "S1", "S2") == pytest.approx(55)
+    d.style.step_gap, d.style.branch_gap = 100, 120
+    d.sync(steps)
+    assert _gap_below(d, steps, "S1", "S2") == pytest.approx(100)
+    # The "No" branch sits branch_gap to the right of its condition.
+    s3 = d.node_style(d.nodes["S3"], steps[2])
+    s6 = d.node_style(d.nodes["S6"], steps[5])
+    assert (d.nodes["S6"].x - s6.w / 2) - (d.nodes["S3"].x + s3.w / 2) == pytest.approx(120)
+
+
+def test_step_gap_is_along_the_flow_when_horizontal():
+    steps = sample_steps()
+    d = Diagram()
+    d.direction = HORIZONTAL
+    d.style.step_gap = 80
+    d.sync(steps, relayout_all=True)
+    s1, s2 = d.node_style(d.nodes["S1"], steps[0]), d.node_style(d.nodes["S2"], steps[1])
+    assert (d.nodes["S2"].x - s2.w / 2) - (d.nodes["S1"].x + s1.w / 2) == pytest.approx(80)
+
+
+def test_thread_and_loop_gap():
+    steps = thread_steps()
+    d = Diagram.generate(steps)
+    d.style.thread_gap = 200
+    d.sync(steps)
+    w = {s.id: d.node_style(d.nodes[s.id], s).w for s in steps}
+    main_right = max(d.nodes[s.id].x + w[s.id] / 2 for s in steps if s.id.startswith("S"))
+    other_left = min(d.nodes[s.id].x - w[s.id] / 2 for s in steps if not s.id.startswith("S"))
+    assert other_left - main_right == pytest.approx(200)
+
+    steps = sample_steps()
+    d = Diagram.generate(steps)
+    near = _loop_line(build_scene(steps, d)).points[1][0]
+    d.style.loop_gap = 60
+    assert _loop_line(build_scene(steps, d)).points[1][0] == pytest.approx(near + 30)
+
+
+def test_spacing_saved_and_old_files_get_defaults(tmp_path):
+    steps = sample_steps()
+    d = Diagram.generate(steps)
+    d.style.step_gap, d.style.loop_gap = 70, 45
+    path = tmp_path / "s.json"
+    storage.save_table(path, steps, d)
+    loaded = storage.load_table(path)[1].style
+    assert (loaded.step_gap, loaded.loop_gap) == (70, 45)
+    old = DiagramStyle.from_dict({"background": "#ffffff"})
+    assert (old.step_gap, old.branch_gap, old.thread_gap, old.loop_gap) == (55, 50, 90, 30)

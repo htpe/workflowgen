@@ -100,9 +100,13 @@ def align_conflicts(steps: list[Step], edges: list[Edge]) -> list[tuple[str, str
 
 
 def auto_layout(
-    steps: list[Step], edges: list[Edge], sizes: dict[str, tuple[float, float]]
+    steps: list[Step], edges: list[Edge], sizes: dict[str, tuple[float, float]],
+    step_gap: float = V_GAP, branch_gap: float = H_GAP, thread_gap: float = THREAD_GAP,
 ) -> dict[str, tuple[float, float]]:
     """Return centre positions ``{step id: (x, y)}``.
+
+    ``step_gap`` is the space between ranks (along the flow), ``branch_gap``
+    between shapes side by side, ``thread_gap`` between thread blocks.
 
     Ranks are longest paths over the loop-free part of the graph. Each node is
     placed under its parents; "No" branches of conditions go to the right.
@@ -150,7 +154,7 @@ def auto_layout(
     prev_half = 0.0
     for r in sorted(by_rank):
         half = max(sizes[i][1] for i in by_rank[r]) / 2
-        y = 0.0 if r == min(by_rank) else y + prev_half + V_GAP + half
+        y = 0.0 if r == min(by_rank) else y + prev_half + step_gap + half
         y_of_rank[r] = y
         prev_half = half
 
@@ -179,14 +183,14 @@ def auto_layout(
                 for e in parents[node]:
                     px = x[e.src]
                     if (e.kind, types.get(e.src)) in (("no", CONDITION), ("out", LOOP)):
-                        px += sizes[e.src][0] / 2 + H_GAP + sizes[node][0] / 2
+                        px += sizes[e.src][0] / 2 + branch_gap + sizes[node][0] / 2
                     values.append(px)
                 desired[node] = sum(values) / len(values) if values else 0.0
             prev = None
             for node in sorted(members, key=lambda n: (desired[n], order[n])):
                 want = desired[node]
                 if prev is not None:
-                    want = max(want, x[prev] + sizes[prev][0] / 2 + H_GAP + sizes[node][0] / 2)
+                    want = max(want, x[prev] + sizes[prev][0] / 2 + branch_gap + sizes[node][0] / 2)
                 x[node] = want
                 prev = node
 
@@ -198,7 +202,7 @@ def auto_layout(
             continue
         left = min(x[n] - sizes[n][0] / 2 for n in members)
         right = max(x[n] + sizes[n][0] / 2 for n in members)
-        shift = 0.0 if right_edge is None else right_edge + THREAD_GAP - left
+        shift = 0.0 if right_edge is None else right_edge + thread_gap - left
         for n in members:
             x[n] += shift
         right_edge = right + shift

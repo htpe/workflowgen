@@ -161,7 +161,7 @@ def _is_loop(a, sa, b, sb) -> bool:
 
 
 def _loop_route(a, sa, b, sb, obstacles: list[Box],
-                lines: list[tuple[Point, Point]] | None = None) -> list[Point]:
+                lines: list[tuple[Point, Point]] | None = None, gap: float = LOOP_GAP) -> list[Point]:
     """Route a loop-back edge (target above source) round whichever side is clear.
 
     Candidates are tried nearest first: just right of both shapes, just left of
@@ -184,9 +184,9 @@ def _loop_route(a, sa, b, sb, obstacles: list[Box],
         sx = a.x + sa.w / 2 if x > a.x else a.x - sa.w / 2
         return [(sx, a.y), (x, a.y), (x, top_y), (b.x, top_y), (b.x, b.y - sb.h / 2)]
 
-    candidates = [right + LOOP_GAP, left - LOOP_GAP]
-    candidates += [o[2] + LOOP_GAP for o in band if o[2] > right]
-    candidates += [o[0] - LOOP_GAP for o in band if o[0] < left]
+    candidates = [right + gap, left - gap]
+    candidates += [o[2] + gap for o in band if o[2] > right]
+    candidates += [o[0] - gap for o in band if o[0] < left]
     centre = (left + right) / 2
     ordered = sorted(candidates, key=lambda c: abs(c - centre))
     lines = lines or []
@@ -203,7 +203,7 @@ def _loop_route(a, sa, b, sb, obstacles: list[Box],
                 pts = shape(x)
                 if clear(pts, check_lines):
                     return pts
-    return side_entry(right + LOOP_GAP)
+    return side_entry(right + gap)
 
 
 BEND_STUB = 15.0  # length of the piece kept at a shape when an arrow's end segment is shifted sideways
@@ -344,7 +344,8 @@ def build_scene(steps: list[Step], diagram: Diagram) -> Scene:
     placed = [seg for pts in routes.values() for seg in zip(pts, pts[1:])]
     for edge in loops:
         others = [box for sid, box in route_boxes.items() if sid not in (edge.src, edge.dst)]
-        pts = _loop_route(pos[edge.src], dims[edge.src], pos[edge.dst], dims[edge.dst], others, placed)
+        pts = _loop_route(pos[edge.src], dims[edge.src], pos[edge.dst], dims[edge.dst], others, placed,
+                          gap=diagram.style.loop_gap)
         routes[edge.key] = pts
         placed.extend(zip(pts, pts[1:]))
     if flip:
