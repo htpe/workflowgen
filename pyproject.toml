@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "workflowgen"
+version = "0.1.0"
+description = "Desktop tool: table of steps -> workflow diagram, exportable as EPS and PNG"
+requires-python = ">=3.10"
+dependencies = ["Pillow>=10.1"]
+
+[project.optional-dependencies]
+dev = ["pytest"]
+
+[project.gui-scripts]
+workflowgen = "workflowgen.app:main"
+
+[tool.setuptools]
+packages = ["workflowgen"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

@@ -1,0 +1,7 @@
+id,type,name,next,yes,no
+S1,start,Receive order,,,
+S2,sequential,Check stock,,,
+S3,condition,In stock?,,,S6
+S4,sequential,Ship order,,,
+S5,end,Done,,,
+S6,sequential,Reorder items,S2,,

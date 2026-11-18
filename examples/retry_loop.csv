@@ -1,0 +1,9 @@
+id,type,name,next,yes,no,align,tries,out
+S1,start,Order received,,,,,,
+S2,sequential,Charge card,,,,,,
+S3,loop,Payment accepted?,,,,,3,S7
+S4,sequential,Pack order,,,,,,
+S5,sequential,Ship order,,,,,,
+S6,end,Done,,,,,,
+S7,sequential,Cancel order,,,,,,
+S8,end,Order cancelled,,,,,,

@@ -1,0 +1,8 @@
+id,type,name,next,yes,no
+S1,start,Receive order,,,
+S2,condition,In stock?,,,c1
+S3,sequential,Ship order,,,
+S4,end,Done,,,
+c1,sequential,Reorder from supplier,,,
+c2,condition,Supplier can deliver?,,S2,d1
+d1,sequential,Cancel order,S4,,
