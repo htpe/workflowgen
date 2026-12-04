@@ -9,8 +9,7 @@ from .model import (CONDITION, END, LOOP, SEQUENTIAL, STEP_TYPES, Step, add_conn
                     default_edge_label, edge_key, freeze_implicit, last_in_thread, new_thread_prefix, parse_edge_key,
                     remove_connection, unique_id)
 from .scene import ARROW_HALF_WIDTH, ARROW_LENGTH, LINE_HEIGHT, LineItem, ShapeItem, TextItem, build_scene
-from .ui_constants import (BEND_HANDLE, BEND_SNAP, CONTROL_MASK, HANDLE_RADIUS, MAX_ZOOM, MIN_ZOOM, SCROLL_MARGIN,
-                           SELECT_COLOR, SHIFT_MASK)
+from .ui_constants import BEND_HANDLE, BEND_SNAP, HANDLE_RADIUS, MAX_ZOOM, MIN_ZOOM, SCROLL_MARGIN, SELECT_COLOR
 
 
 class CanvasPanelMixin:
@@ -256,8 +255,7 @@ class CanvasPanelMixin:
         self.canvas.focus_set()
         cx, cy = self._canvas_xy(event)
         owner = self._owner_at(cx, cy)
-        # Ctrl or Shift: add to / take out of the selection instead of replacing it.
-        ctrl = bool(getattr(event, "state", 0) & (CONTROL_MASK | SHIFT_MASK))
+        ctrl = bool(getattr(event, "state", 0) & 0x4)
         self._click_reselect = None
         if owner and owner[0] == "handle":
             self._connect_from = owner[1]

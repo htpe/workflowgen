@@ -278,28 +278,3 @@ def test_marquee_while_something_is_selected(app):
     assert app.selected[0] == "edge"
     drag(app, start, (x1, y1))
     assert app.selection == {"S1", "S2"}
-
-
-SHIFT = 0x1
-
-
-def test_shift_click_and_shift_marquee_add_to_selection(app):
-    click(app, *node_xy(app, "S2"))
-    click(app, *node_xy(app, "S4"), state=SHIFT)
-    assert app.selection == {"S2", "S4"}
-    assert set(app.tree.selection()) == {"1", "3"}
-    click(app, *node_xy(app, "S2"), state=SHIFT)  # Shift+click again takes it out
-    assert app.selection == {"S4"}
-    # Shift + rubber band adds the boxed shapes.
-    x0, y0, _, _ = app._node_box("S1")
-    drag(app, (x0 - 150, y0 - 60), node_xy(app, "S1"), state=SHIFT)
-    assert app.selection == {"S1", "S4"}
-    # Shift+drag on a selected shape moves the group (it doesn't take the shape out).
-    before = {sid: node_xy(app, sid) for sid in ("S1", "S4")}
-    x, y = before["S4"]
-    app._on_canvas_press(event_at(app, x, y))
-    for t in (0.5, 1.0):
-        app._on_canvas_drag(event_at(app, x + 20 * t, y, SHIFT))
-    app._on_canvas_release(event_at(app, x + 20, y, SHIFT))
-    assert node_xy(app, "S1")[0] == pytest.approx(before["S1"][0] + 20)
-    assert app.selection == {"S1", "S4"}

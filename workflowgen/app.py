@@ -14,7 +14,7 @@ from .model import FIELDS, NO_TARGET, Step, build_edges, sample_steps, validate
 from .properties_panel import PropertiesPanelMixin
 from .scene import LineItem, build_scene
 from .table_panel import TablePanelMixin
-from .ui_constants import COL_WIDTHS, EXPORT_NAMES, HEADINGS, OPEN_TYPES, SHIFT_MASK, TABLE_TYPES, THREAD_TINTS
+from .ui_constants import COL_WIDTHS, EXPORT_NAMES, HEADINGS, OPEN_TYPES, TABLE_TYPES, THREAD_TINTS
 
 
 class WorkflowApp(TablePanelMixin, CanvasPanelMixin, PropertiesPanelMixin):
@@ -221,7 +221,7 @@ class WorkflowApp(TablePanelMixin, CanvasPanelMixin, PropertiesPanelMixin):
         c.bind("<Control-MouseWheel>",
                lambda e: self.set_zoom(self.zoom * (1.1 if e.delta > 0 else 1 / 1.1), anchor=(e.x, e.y)))
         for key, (dx, dy) in {"<Left>": (-1, 0), "<Right>": (1, 0), "<Up>": (0, -1), "<Down>": (0, 1)}.items():
-            c.bind(key, lambda e, dx=dx, dy=dy: self._nudge(dx, dy, 10 if e.state & SHIFT_MASK else 1))
+            c.bind(key, lambda e, dx=dx, dy=dy: self._nudge(dx, dy, 10 if e.state & 0x1 else 1))
         c.bind("<Escape>", lambda e: self._cancel_connect() or self._select(None))
         c.bind("<Delete>", lambda e: self._delete_selected_item())
         c.bind("<Control-v>", lambda e: self.paste_rows())
@@ -476,8 +476,8 @@ class WorkflowApp(TablePanelMixin, CanvasPanelMixin, PropertiesPanelMixin):
             "2. Generate workflow (F5) lays the diagram out automatically. Table edits update it live.\n\n"
             "3. Edit the diagram:\n"
             "   • drag shapes; arrow keys nudge (Shift = ×10)\n"
-            "   • Ctrl+click, Shift+click or drag a box on empty space to select several shapes; they move,\n"
-            "     change colour and are deleted together\n"
+            "   • Ctrl+click or drag a box on empty space to select several shapes; they move, change colour\n"
+            "     and are deleted together\n"
             "   • select an arrow, then drag its white squares to move it sideways or its label to move the label\n"
             "   • drag the blue + handle of a selected shape onto another shape to connect them\n"
             "   • right-click empty space to add a step; right-click a shape/arrow for more\n"

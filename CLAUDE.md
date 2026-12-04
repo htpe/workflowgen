@@ -100,9 +100,9 @@ The data flows in one direction: **table → diagram state → scene → rendere
   - Every table mutation ends with `_steps_changed()`, which refreshes the table, the checks list and the diagram.
   - **Zoom is view-only.** `_redraw` multiplies scene coordinates by `self.zoom`. Use `_canvas_xy` for hit-testing
     (`_owner_at`), and `_model_xy` for anything stored in the diagram.
-  - Selection: `self.selected` is the *primary* item (the properties panel, the connector handle and arrows use it),
-    and `self.selection` is the set of selected step IDs (Ctrl+click or Shift+click, the rubber band, several table
-    rows). It always contains the primary node. `_sync_selection` (run by `_redraw`) resets it to the primary node when code assigns
+  - Selection: `self.selected` is the *primary* item (the properties panel, the connector handle and arrows use it), and
+    `self.selection` is the set of selected step IDs (Ctrl+click, the rubber band, several table rows). It always
+    contains the primary node. `_sync_selection` (run by `_redraw`) resets it to the primary node when code assigns
     `selected` directly. Shape actions loop over `_selected_node_ids()` and take **one** checkpoint for the whole
     group. Select with `_select(owner, toggle=)` / `_select_nodes(ids, primary)`, which also select the table rows.
   - The Treeview row iids are row indexes, not step IDs (IDs may be duplicated or empty while editing). Canvas items
