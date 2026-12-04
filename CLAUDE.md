@@ -5,6 +5,9 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## Commands
 
 - Run the app: `python -m workflowgen`
+- Export without the GUI: `python -m workflowgen examples/retry_loop.csv -o out.svg` (`cli.py`: no Tk import; it
+  uses `storage` → `cli.build_diagram` → `build_scene` → `export`, so it is also the quickest way to look at a
+  layout change)
 - All tests: `python -m pytest`
 - Single test: `python -m pytest tests/test_workflowgen.py::test_eps_export`
 - Only dependency is Pillow (`pip install -r requirements.txt`); Tkinter ships with Python. No Ghostscript or PDF
@@ -15,8 +18,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 The data flows in one direction: **table → diagram state → scene → renderers**.
 
 - `model.py`: `Step` rows (`id, type, name, next, yes, no, align, tries, out`; `FIELDS` sets the column order used everywhere).
-  Adding a column means updating `FIELDS`, the `Step` dataclass, `rename_step`, `validate`, the app's
-  `HEADINGS`/`COL_WIDTHS`, and the storage `_ALIASES` if needed.
+  Adding a column means updating `FIELDS`, the `Step` dataclass, `rename_step`, `validate`,
+  `ui_constants.HEADINGS`/`COL_WIDTHS`, and the storage `_ALIASES` if needed.
   `build_edges`/`outgoing_targets` turn rows into connections:
   - A blank `next`/`yes` means "the next row of the same **thread**" (unless that row is a start step). The thread
     is the ID prefix before the trailing number (`step_threads`: c1, c2 → "c"; IDs without a number inherit the
@@ -78,7 +81,7 @@ The data flows in one direction: **table → diagram state → scene → rendere
   move a label by hand. In the app, a selected arrow shows square handles (`("bend", index)` owners), and label
   text items carry the extra canvas tag `"label"`.
 - Four renderers draw the same scene, so a visual change belongs in `scene.py`, not in a renderer:
-  - the Tk canvas (`app.py::_redraw`), which redraws everything on every change;
+  - the Tk canvas (`canvas_panel.py::_redraw`), which redraws everything on every change;
   - PNG (`export.render_png`, Pillow);
   - SVG, EPS and PDF, all in `export.py` and written by hand. The PDF centres text using the built-in Helvetica
     width table `_HELVETICA_ASCII`.
@@ -86,13 +89,22 @@ The data flows in one direction: **table → diagram state → scene → rendere
   stores the diagram adjustments. `parse_pasted_rows`/`steps_to_tsv` handle clipboard paste and copy in the Excel
   TSV format.
 - `history.py`: undo/redo of JSON snapshots (`WorkflowApp._snapshot()`).
-- `app.py`: `WorkflowApp`. Rules to keep when changing it:
+- The GUI is one `WorkflowApp` object (`app.py`: window, menus, undo, files, export) built from mixins that share its
+  state through `self`: `table_panel.TablePanelMixin` (the Treeview and cell editors), `canvas_panel.CanvasPanelMixin`
+  (drawing, zoom, mouse/keyboard input, edits made in the diagram) and `properties_panel.PropertiesPanelMixin` (the
+  "Selected item" panel). The dialogs are in `dialogs.py`, and the GUI constants in `ui_constants.py`.
+  `tests/test_gui.py` drives it with fake events. Rules to keep when changing it:
   - **Call `self._checkpoint()` before every mutation.** Use a `merge_key` for repeated small edits (nudges,
     spinbox ticks). For actions that might turn out to be no-ops, take a snapshot first and `history.push` it only
     if something changed.
   - Every table mutation ends with `_steps_changed()`, which refreshes the table, the checks list and the diagram.
   - **Zoom is view-only.** `_redraw` multiplies scene coordinates by `self.zoom`. Use `_canvas_xy` for hit-testing
     (`_owner_at`), and `_model_xy` for anything stored in the diagram.
+  - Selection: `self.selected` is the *primary* item (the properties panel, the connector handle and arrows use it), and
+    `self.selection` is the set of selected step IDs (Ctrl+click, the rubber band, several table rows). It always
+    contains the primary node. `_sync_selection` (run by `_redraw`) resets it to the primary node when code assigns
+    `selected` directly. Shape actions loop over `_selected_node_ids()` and take **one** checkpoint for the whole
+    group. Select with `_select(owner, toggle=)` / `_select_nodes(ids, primary)`, which also select the table rows.
   - The Treeview row iids are row indexes, not step IDs (IDs may be duplicated or empty while editing). Canvas items
     map back to owners through `_tag_owner`, which includes the connector handle (`("handle", id)`).
   - Combobox cell editors check focus after a delay, because a combobox's drop-down list takes focus while it is
