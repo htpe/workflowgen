@@ -15,8 +15,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 The data flows in one direction: **table → diagram state → scene → renderers**.
 
 - `model.py`: `Step` rows (`id, type, name, next, yes, no, align, tries, out`; `FIELDS` sets the column order used everywhere).
-  Adding a column means updating `FIELDS`, the `Step` dataclass, `rename_step`, `validate`, the app's
-  `HEADINGS`/`COL_WIDTHS`, and the storage `_ALIASES` if needed.
+  Adding a column means updating `FIELDS`, the `Step` dataclass, `rename_step`, `validate`,
+  `ui_constants.HEADINGS`/`COL_WIDTHS`, and the storage `_ALIASES` if needed.
   `build_edges`/`outgoing_targets` turn rows into connections:
   - A blank `next`/`yes` means "the next row of the same **thread**" (unless that row is a start step). The thread
     is the ID prefix before the trailing number (`step_threads`: c1, c2 → "c"; IDs without a number inherit the
@@ -78,7 +78,7 @@ The data flows in one direction: **table → diagram state → scene → rendere
   move a label by hand. In the app, a selected arrow shows square handles (`("bend", index)` owners), and label
   text items carry the extra canvas tag `"label"`.
 - Four renderers draw the same scene, so a visual change belongs in `scene.py`, not in a renderer:
-  - the Tk canvas (`app.py::_redraw`), which redraws everything on every change;
+  - the Tk canvas (`canvas_panel.py::_redraw`), which redraws everything on every change;
   - PNG (`export.render_png`, Pillow);
   - SVG, EPS and PDF, all in `export.py` and written by hand. The PDF centres text using the built-in Helvetica
     width table `_HELVETICA_ASCII`.
@@ -86,7 +86,11 @@ The data flows in one direction: **table → diagram state → scene → rendere
   stores the diagram adjustments. `parse_pasted_rows`/`steps_to_tsv` handle clipboard paste and copy in the Excel
   TSV format.
 - `history.py`: undo/redo of JSON snapshots (`WorkflowApp._snapshot()`).
-- `app.py`: `WorkflowApp`. Rules to keep when changing it:
+- The GUI is one `WorkflowApp` object (`app.py`: window, menus, undo, files, export) built from mixins that share its
+  state through `self`: `table_panel.TablePanelMixin` (the Treeview and cell editors), `canvas_panel.CanvasPanelMixin`
+  (drawing, zoom, mouse/keyboard input, edits made in the diagram) and `properties_panel.PropertiesPanelMixin` (the
+  "Selected item" panel). The dialogs are in `dialogs.py`, and the GUI constants in `ui_constants.py`.
+  `tests/test_gui.py` drives it with fake events. Rules to keep when changing it:
   - **Call `self._checkpoint()` before every mutation.** Use a `merge_key` for repeated small edits (nudges,
     spinbox ticks). For actions that might turn out to be no-ops, take a snapshot first and `history.push` it only
     if something changed.
