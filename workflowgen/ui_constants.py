@@ -29,3 +29,4 @@ GAP_FIELDS = (
 )
 BEND_HANDLE = 4  # half size of the square segment handles on a selected arrow (screen pixels)
 BEND_SNAP = 4  # a segment dragged back within this distance of its automatic place snaps back
+SHIFT_MASK, CONTROL_MASK = 0x1, 0x4  # Tk event.state bits

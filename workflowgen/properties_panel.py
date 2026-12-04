@@ -26,7 +26,7 @@ class PropertiesPanelMixin:
             self.props.configure(text="Selected item")
             ttk.Label(self.props, foreground="#555", text=(
                 "Click a shape or arrow to adjust it. Drag shapes to move them (arrow keys nudge, Shift = ×10). "
-                "Ctrl+click or drag a box around shapes to select several. "
+                "Ctrl+click or Shift+click, or drag a box around shapes, to select several. "
                 "Double-click to rename; right-click for more options; Delete removes the selection.")).pack(
                 anchor="w")
 
@@ -47,7 +47,8 @@ class PropertiesPanelMixin:
             auto.state(["disabled"])
         ttk.Button(row, text=f"Delete {len(ids)} steps", command=self._delete_selected_item).pack(side=tk.LEFT)
         ttk.Label(self.props, foreground="#555", text=(
-            "Drag any of them or use the arrow keys to move them together. Ctrl+click adds or removes a shape.")).pack(
+            "Drag any of them or use the arrow keys to move them together. "
+            "Ctrl+click or Shift+click adds or removes a shape.")).pack(
             anchor="w", pady=(6, 0))
 
     def _color_button(self, parent, text: str, color: str, command) -> None:

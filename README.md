@@ -85,8 +85,8 @@ See `examples/threads.csv`.
 - **Generate workflow** (F5) lays everything out automatically and fits it to the window. Later table edits update
   the diagram right away.
 - Drag shapes; the arrow keys nudge them (Shift = 10 px). Moved shapes stay where you put them.
-- **Select several shapes:** Ctrl+click them, drag a box around them on empty space (Ctrl+drag adds to the
-  selection), or select several rows in the table. Drag any of them or use the arrow keys to move them together.
+- **Select several shapes:** Ctrl+click or Shift+click them (click again to take one out), drag a box around them
+  on empty space (Ctrl+drag or Shift+drag adds to the selection), or select several rows in the table. Drag any of them or use the arrow keys to move them together.
   Delete, the colours, Reset style and Return to auto position apply to all of them, and Ctrl+Z undoes it in one
   step.
 - **Layout:** Diagram → Layout (or the toolbar) switches between top to bottom and left to right. In left-to-right
