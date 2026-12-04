@@ -461,28 +461,35 @@ class WorkflowApp(TablePanelMixin, CanvasPanelMixin, PropertiesPanelMixin):
     def show_help(self) -> None:
         messagebox.showinfo("How to use", (
             "1. Build the step table: Add / Insert / Delete / ▲▼, double-click a cell to edit (Tab = next cell).\n"
-            "   Types: start, end, sequential, condition.\n"
+            "   Types: start, end, sequential, condition, loop.\n"
             f"   Next / Yes / No hold target step IDs. Blank Next or Yes = next row of the same thread; "
             f"'{NO_TARGET}' = none.\n"
             "   Threads: the ID prefix groups steps. S1, S2… is one thread, c1, c2… another, d1… another.\n"
             "   A condition's Yes/No can point into any thread (e.g. No → c1), and a thread can jump back\n"
             "   (e.g. c2 Next → S2). Each thread is drawn in its own column. Right-click a step →\n"
             "   'Branch into new thread' to start one.\n"
+            "   Loop (retry): the name is the condition; Yes = go on, No = the step to retry (blank = the row\n"
+            "   above), Tries = maximum number of tries, Out of tries = where to go when they are used up.\n"
             "   Align ↔: the ID of a step (usually in another thread) to put on the same row of the diagram.\n"
             "   Type \\n in a name to start a new line in the shape (e.g. Check\\nstock); shapes grow to fit.\n"
             "   Ctrl+C / Ctrl+V copy and paste rows (works with Excel).\n\n"
             "2. Generate workflow (F5) lays the diagram out automatically. Table edits update it live.\n\n"
             "3. Edit the diagram:\n"
             "   • drag shapes; arrow keys nudge (Shift = ×10)\n"
+            "   • Ctrl+click or drag a box on empty space to select several shapes; they move, change colour\n"
+            "     and are deleted together\n"
+            "   • select an arrow, then drag its white squares to move it sideways or its label to move the label\n"
             "   • drag the blue + handle of a selected shape onto another shape to connect them\n"
             "   • right-click empty space to add a step; right-click a shape/arrow for more\n"
             "   • Delete removes the selected step or arrow; double-click renames\n"
             "   • the panel below the diagram sets size, font, colours and arrow labels\n"
             "   • Ctrl+wheel or the toolbar zooms; Fit shows the whole workflow\n"
+            "   • Diagram → Layout: top to bottom or left to right; Diagram → Style…: colours, fonts, spacing\n"
             "   Moved shapes stay put; 'Generate workflow' re-lays out everything (styles are kept).\n\n"
             "4. Ctrl+Z / Ctrl+Y undo and redo any change.\n\n"
             "5. File menu: save/import the table (JSON keeps diagram adjustments, CSV is table only) and export "
-            "PNG, SVG, PDF or EPS."), parent=self.root)
+            "PNG, SVG, PDF or EPS.\n"
+            "   Command line: python -m workflowgen table.csv -o diagram.svg (see the README)."), parent=self.root)
 
     def quit(self) -> None:
         if self._confirm_discard():

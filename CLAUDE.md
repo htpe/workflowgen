@@ -5,6 +5,9 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## Commands
 
 - Run the app: `python -m workflowgen`
+- Export without the GUI: `python -m workflowgen examples/retry_loop.csv -o out.svg` (`cli.py`: no Tk import; it
+  uses `storage` → `cli.build_diagram` → `build_scene` → `export`, so it is also the quickest way to look at a
+  layout change)
 - All tests: `python -m pytest`
 - Single test: `python -m pytest tests/test_workflowgen.py::test_eps_export`
 - Only dependency is Pillow (`pip install -r requirements.txt`); Tkinter ships with Python. No Ghostscript or PDF

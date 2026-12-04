@@ -17,12 +17,14 @@ python -m workflowgen
 | Column | Meaning |
 |--------|---------|
 | ID     | Unique step identifier, used by the target columns |
-| Type   | `start`, `end`, `sequential`, `condition` |
-| Name   | Text shown in the shape |
+| Type   | `start`, `end`, `sequential`, `condition`, `loop` |
+| Name   | Text shown in the shape (for a loop: the condition checked after each try) |
 | Next → | Target(s) for start/sequential steps. Blank = the next row of the same thread |
-| Yes →  | "Yes" target(s) of a condition. Blank = the next row of the same thread |
-| No →   | "No" target(s) of a condition |
+| Yes →  | "Yes" target(s) of a condition or loop. Blank = the next row of the same thread |
+| No →   | "No" target(s) of a condition. For a loop: the step to retry (blank = the row *above* in the same thread) |
 | Align ↔ | Optional: ID of a step (usually in another thread) to put on the same row of the diagram |
+| Tries  | Loops only: the maximum number of tries. Blank = repeat until the condition is met |
+| Out of tries → | Loops only: where to go when all tries are used up (the exception path) |
 
 **Line breaks:** type `\n` in a name to start a new line in the shape, e.g. `Send invoice\nto customer`. Shapes
 grow taller to fit the text unless you set their height yourself. Long lines are still wrapped automatically.
@@ -33,7 +35,24 @@ the alignment is ignored. See `examples/threads_align.csv`.
 
 Several targets are comma-separated. `-` means "no connection": use it when a blank would link to the next row
 but you don't want that. End steps have no outgoing arrows. Shapes: start/end = oval, sequential = rectangle,
-condition = diamond.
+condition = diamond, loop = hexagon.
+
+### Loops (retries)
+
+A `loop` step checks a condition after the steps before it and retries them if needed:
+
+- **Yes →**: the condition is met, carry on (blank = the next row of the thread).
+- **No →**: not met yet, the step to go back to and try again (blank = the row above in the thread).
+- **Tries**: the maximum number of tries. The shape shows "(max 3 tries)".
+- **Out of tries →**: where to go when every try failed, e.g. an error-handling step.
+
+Arrows are labelled Yes, No and Out of tries. Loops don't use Next. See `examples/retry_loop.csv`:
+
+```text
+S2  sequential  Charge card
+S3  loop        Payment accepted?   Tries 3   Out of tries → S7
+S4  sequential  Pack order
+```
 
 ### Threads
 
@@ -66,6 +85,15 @@ See `examples/threads.csv`.
 - **Generate workflow** (F5) lays everything out automatically and fits it to the window. Later table edits update
   the diagram right away.
 - Drag shapes; the arrow keys nudge them (Shift = 10 px). Moved shapes stay where you put them.
+- **Select several shapes:** Ctrl+click them, drag a box around them on empty space (Ctrl+drag adds to the
+  selection), or select several rows in the table. Drag any of them or use the arrow keys to move them together.
+  Delete, the colours, Reset style and Return to auto position apply to all of them, and Ctrl+Z undoes it in one
+  step.
+- **Layout:** Diagram → Layout (or the toolbar) switches between top to bottom and left to right. In left-to-right
+  diagrams the threads are stacked downwards. Switching re-places every shape.
+- **Arrows:** click an arrow to select it. Drag its white square handles to move parts of it sideways, and drag its
+  label to move the label. Right-click → **Reset arrow path** (or the panel button) goes back to the automatic
+  route. Generate workflow also resets the paths.
 - Select a shape and drag its blue **+** handle onto another shape to **connect** them. For a condition you choose
   the Yes or No branch.
 - Right-click empty space to **add a step** there. Right-click a shape to rename it, insert a step after it, delete
@@ -80,6 +108,8 @@ See `examples/threads.csv`.
   - default font size and text colour
   - fill and outline colour for each step type, and optionally a font size for each type (blank = the general size)
   - arrow colour, plus label size and colour
+  - spacing: between steps along the flow, between shapes side by side, between threads, and how far loop-back
+    arrows keep from the shapes. Shapes you moved by hand stay put; F5 re-places everything.
 
   **Apply** previews the change, **Reset to defaults** restores the built-in look. The style is saved in JSON files
   and is used in every export. A transparent PNG is still available in the PNG options.
@@ -94,6 +124,24 @@ See `examples/threads.csv`.
 - **Export:**
   - PNG lets you choose the scale (1×–4×) and a transparent background.
   - SVG, PDF and EPS are vector formats, written directly with no extra tools needed (no Ghostscript).
+
+## Command line
+
+With arguments, `python -m workflowgen` exports without opening a window (Tk isn't needed), e.g. for scripts or CI:
+
+```sh
+python -m workflowgen examples/retry_loop.csv -o retry.svg
+python -m workflowgen flow.json -o flow.png --scale 3 --transparent
+python -m workflowgen flow.csv -o flow.pdf --direction horizontal
+python -m workflowgen flow.csv --check          # list the problems; exit code 1 if there are any
+```
+
+- The format comes from the output suffix (`.png`, `.svg`, `.pdf`, `.eps`) or from `--format`.
+- JSON files keep the adjustments made in the app (positions, styles, arrow paths). `--relayout` lays everything out
+  again, like F5 in the app, but keeps the styles.
+- Problems found by the checks are printed as warnings. `--strict` doesn't export at all if there are any (exit code
+  1). Errors such as a missing file exit with code 2.
+- After `pip install -e .`, the same command is also available as `workflowgen-export`.
 
 ## Tests
 
