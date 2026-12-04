@@ -258,3 +258,23 @@ def test_tree_multi_select_selects_shapes(app):
     app._on_tree_select()
     assert app.selection == {"S1", "S3"}
     assert app.props.cget("text").startswith("2 shapes selected")
+
+
+def test_marquee_while_something_is_selected(app):
+    # Regression: clearing the old selection redrew the canvas and deleted the new rubber band.
+    click(app, *node_xy(app, "S4"))
+    x0, y0, _, _ = app._node_box("S1")
+    x1, y1 = node_xy(app, "S2")
+    start = (x0 - 150, y0 - 60)
+    app._on_canvas_press(event_at(app, *start))
+    assert app.selected is None and app.canvas.find_withtag("marquee")
+    app._on_canvas_drag(event_at(app, x1, y1))
+    rect = app.canvas.coords("marquee")
+    assert rect == pytest.approx([start[0] * app.zoom, start[1] * app.zoom, x1 * app.zoom, y1 * app.zoom])
+    app._on_canvas_release(event_at(app, x1, y1))
+    assert app.selection == {"S1", "S2"}
+    # The same with an arrow selected.
+    app._do_connect("S6", "S5", None)
+    assert app.selected[0] == "edge"
+    drag(app, start, (x1, y1))
+    assert app.selection == {"S1", "S2"}

@@ -222,6 +222,15 @@ class CanvasPanelMixin:
         st = self.diagram.node_style(view, self._step_by_id(sid))
         return view.x - st.w / 2, view.y - st.h / 2, view.x + st.w / 2, view.y + st.h / 2
 
+    def _draw_marquee(self, cx: float, cy: float) -> None:
+        """(Re)draw the rubber-band rectangle from its start to canvas point (cx, cy).
+
+        Drawn from the stored start every time, so a canvas redraw in between can't lose it."""
+        (sx, sy), _additive = self._marquee
+        self.canvas.delete("marquee")
+        self.canvas.create_rectangle(sx * self.zoom, sy * self.zoom, cx, cy, outline=SELECT_COLOR, dash=(4, 3),
+                                     tags=("marquee",))
+
     def _finish_marquee(self, event) -> None:
         """Select the shapes touched by the rubber-band rectangle (Ctrl adds them to the selection)."""
         (sx, sy), additive = self._marquee
@@ -268,10 +277,10 @@ class CanvasPanelMixin:
         self._drag_moved = False
         if owner is None:
             # Empty space: start a rubber-band selection.
-            self._marquee = (self._model_xy(event), ctrl)
-            self.canvas.create_rectangle(cx, cy, cx, cy, outline=SELECT_COLOR, dash=(4, 3), tags=("marquee",))
             if not ctrl and self.selected is not None:
-                self._select(None)
+                self._select(None)  # redraws the canvas, so draw the rectangle afterwards
+            self._marquee = (self._model_xy(event), ctrl)
+            self._draw_marquee(cx, cy)
             return
         if owner[0] == "node" and ctrl:
             self._select(owner, toggle=True)
@@ -338,8 +347,7 @@ class CanvasPanelMixin:
             self.canvas.coords("rubber", x0, y0, *self._canvas_xy(event))
             return
         if self._marquee is not None:
-            x0, y0, *_ = self.canvas.coords("marquee")
-            self.canvas.coords("marquee", x0, y0, *self._canvas_xy(event))
+            self._draw_marquee(*self._canvas_xy(event))
             return
         if self._drag is None or self.diagram is None or not self.selected:
             return
