@@ -38,11 +38,12 @@ class CanvasPanelMixin:
         def flat(points):
             return [v * z for p in points for v in p]
 
-        selected_shape = None
+        self._sync_selection()
+        selected_shapes = []
         self._sel_line = None
         for item in scene.items:
             tag = tag_for(item.owner)
-            is_sel = item.owner == self.selected
+            is_sel = item.owner == self.selected or (item.owner[0] == "node" and item.owner[1] in self.selection)
             if isinstance(item, LineItem):
                 c.create_line(*flat(item.points), fill=SELECT_COLOR if is_sel else item.color,
                               width=max(1.0, (item.width + (1.5 if is_sel else 0)) * z), tags=(tag,),
@@ -58,7 +59,7 @@ class CanvasPanelMixin:
                     c.create_polygon(*flat(item.points), fill=item.fill, outline=item.outline, width=width,
                                      tags=(tag,))
                 if is_sel:
-                    selected_shape = item
+                    selected_shapes.append(item)
             elif isinstance(item, TextItem):
                 line_h = item.size * LINE_HEIGHT
                 top = item.y - (len(item.lines) - 1) * line_h / 2
@@ -67,13 +68,14 @@ class CanvasPanelMixin:
                     c.create_text(item.x * z, (top + i * line_h) * z, text=line, fill=color,
                                   font=("Helvetica", -max(1, round(item.size * z))), anchor=item.anchor,
                                   tags=(tag, "label") if item.is_label else (tag,))
-        if selected_shape is not None:
-            xs = [p[0] * z for p in selected_shape.points]
-            ys = [p[1] * z for p in selected_shape.points]
+        for shape in selected_shapes:
+            xs = [p[0] * z for p in shape.points]
+            ys = [p[1] * z for p in shape.points]
             c.create_rectangle(min(xs) - 5, min(ys) - 5, max(xs) + 5, max(ys) + 5,
                                outline=SELECT_COLOR, dash=(4, 3), width=1.5)
             step = self._selected_step()
-            if step is not None and step.type != END:
+            # The connector handle only makes sense for a single selected shape.
+            if step is not None and step.type != END and len(self.selection) == 1 and shape.owner == self.selected:
                 hx, hy = max(xs) + 5, max(ys) + 5
                 handle_tag = "handle"
                 self._tag_owner[handle_tag] = ("handle", step.id)
@@ -156,22 +158,96 @@ class CanvasPanelMixin:
         x, y = self._canvas_xy(event)
         return x / self.zoom, y / self.zoom
 
-    def _select(self, owner) -> None:
-        self.selected = owner
-        self.history.break_merge()
+    # ------------------------------------------------------------ selection
+    # ``self.selected`` is the primary item (the properties panel, the connector handle and arrows use it);
+    # ``self.selection`` is the set of selected step IDs and always contains the primary node, if there is one.
+    def _sync_selection(self) -> None:
+        """Keep ``selection`` consistent with ``selected`` after direct assignments and table edits."""
+        nodes = self.diagram.nodes if self.diagram is not None else {}
+        if not self.selected or self.selected[0] != "node":
+            self.selection = set()
+        elif self.selected[1] not in self.selection:
+            self.selection = {self.selected[1]}  # a new single selection
+        else:
+            self.selection = {sid for sid in self.selection if sid in nodes}
+
+    def _selected_node_ids(self) -> list[str]:
+        """The selected step IDs, in table order."""
+        self._sync_selection()
+        return [sid for sid in dict.fromkeys(s.id for s in self.steps) if sid in self.selection]
+
+    def _select(self, owner, toggle: bool = False) -> None:
+        """Select one item; with ``toggle``, add a node to the selection or take it out."""
+        if toggle and owner and owner[0] == "node":
+            ids = self._selected_node_ids()
+            if owner[1] in ids:
+                ids.remove(owner[1])
+                primary = self.selected[1] if self.selected and self.selected[1] in ids else (ids[-1] if ids else None)
+            else:
+                ids.append(owner[1])
+                primary = owner[1]
+            self._select_nodes(ids, primary)
+            return
         if owner and owner[0] == "node":
-            for i, s in enumerate(self.steps):
-                if s.id == owner[1]:
-                    self.tree.selection_set(str(i))
-                    self.tree.see(str(i))
-                    break
+            self._select_nodes([owner[1]], owner[1])
+            return
+        self.selected = owner
+        self.selection = set()
+        self.history.break_merge()
         self._redraw()
         self._show_properties()
+
+    def _select_nodes(self, ids, primary: str | None = None) -> None:
+        """Select the steps ``ids`` (``primary`` gets the properties panel) and show their table rows."""
+        ids = [sid for sid in ids if self.diagram is not None and sid in self.diagram.nodes]
+        if primary not in ids:
+            primary = ids[0] if ids else None
+        self.selected = ("node", primary) if primary else None
+        self.selection = set(ids)
+        self.history.break_merge()
+        rows = [str(i) for i, s in enumerate(self.steps) if s.id in self.selection]
+        if rows:
+            self.tree.selection_set(rows)
+            first = next(str(i) for i, s in enumerate(self.steps) if s.id == primary)
+            self.tree.see(first)
+        self._redraw()
+        self._show_properties()
+        if len(ids) > 1:
+            self._set_status(f"{len(ids)} shapes selected: drag one of them or use the arrow keys to move them "
+                             "together.")
+
+    def _node_box(self, sid: str) -> tuple[float, float, float, float]:
+        """Bounding box of a shape as drawn, in diagram coordinates."""
+        view = self.diagram.nodes[sid]
+        st = self.diagram.node_style(view, self._step_by_id(sid))
+        return view.x - st.w / 2, view.y - st.h / 2, view.x + st.w / 2, view.y + st.h / 2
+
+    def _finish_marquee(self, event) -> None:
+        """Select the shapes touched by the rubber-band rectangle (Ctrl adds them to the selection)."""
+        (sx, sy), additive = self._marquee
+        self._marquee = None
+        self.canvas.delete("marquee")
+        x, y = self._model_xy(event)
+        if abs(x - sx) + abs(y - sy) < 3 / self.zoom:  # a plain click on empty space
+            return
+        x0, x1, y0, y1 = min(sx, x), max(sx, x), min(sy, y), max(sy, y)
+        hits = []
+        for sid in dict.fromkeys(s.id for s in self.steps):
+            if sid in self.diagram.nodes:
+                bx0, by0, bx1, by1 = self._node_box(sid)
+                if bx0 <= x1 and bx1 >= x0 and by0 <= y1 and by1 >= y0:
+                    hits.append(sid)
+        ids = (self._selected_node_ids() if additive else []) + [h for h in hits if not additive or
+                                                                 h not in self.selection]
+        primary = self.selected[1] if additive and self.selected and self.selected[0] == "node" else None
+        self._select_nodes(ids, primary)
 
     def _on_canvas_press(self, event) -> None:
         self.canvas.focus_set()
         cx, cy = self._canvas_xy(event)
         owner = self._owner_at(cx, cy)
+        ctrl = bool(getattr(event, "state", 0) & 0x4)
+        self._click_reselect = None
         if owner and owner[0] == "handle":
             self._connect_from = owner[1]
             self.canvas.create_line(cx, cy, cx, cy, fill=SELECT_COLOR, width=2, dash=(6, 4), arrow=tk.LAST,
@@ -190,7 +266,27 @@ class CanvasPanelMixin:
             return
         self._drag = self._model_xy(event) if owner and owner[0] == "node" else None
         self._drag_moved = False
-        if owner != self.selected:
+        if owner is None:
+            # Empty space: start a rubber-band selection.
+            self._marquee = (self._model_xy(event), ctrl)
+            self.canvas.create_rectangle(cx, cy, cx, cy, outline=SELECT_COLOR, dash=(4, 3), tags=("marquee",))
+            if not ctrl and self.selected is not None:
+                self._select(None)
+            return
+        if owner[0] == "node" and ctrl:
+            self._select(owner, toggle=True)
+            if owner[1] not in self.selection:
+                self._drag = None  # just taken out of the selection
+            return
+        if owner[0] == "node" and owner[1] in self.selection and len(self.selection) > 1:
+            # Pressing on a member of a group drags the whole group; a plain click selects only that shape.
+            self._click_reselect = owner
+            if owner != self.selected:
+                self.selected = owner
+                self._redraw()
+                self._show_properties()
+            return
+        if owner != self.selected or len(self.selection) > 1:
             self._select(owner)
 
     def _label_at(self, x: float, y: float) -> bool:
@@ -241,16 +337,21 @@ class CanvasPanelMixin:
             x0, y0, *_ = self.canvas.coords("rubber")
             self.canvas.coords("rubber", x0, y0, *self._canvas_xy(event))
             return
+        if self._marquee is not None:
+            x0, y0, *_ = self.canvas.coords("marquee")
+            self.canvas.coords("marquee", x0, y0, *self._canvas_xy(event))
+            return
         if self._drag is None or self.diagram is None or not self.selected:
             return
         if not self._drag_moved:
             self._checkpoint()
             self._drag_moved = True
         x, y = self._model_xy(event)
-        view = self.diagram.nodes[self.selected[1]]
-        view.x += x - self._drag[0]
-        view.y += y - self._drag[1]
-        view.pinned = True
+        for sid in self._selected_node_ids():
+            view = self.diagram.nodes[sid]
+            view.x += x - self._drag[0]
+            view.y += y - self._drag[1]
+            view.pinned = True
         self._drag = (x, y)
         self._set_dirty()
         self._redraw(update_scroll=False)
@@ -270,21 +371,32 @@ class CanvasPanelMixin:
             if target and target[0] == "node" and target[1] != src:
                 self._connect(src, target[1], event)
             return
+        if self._marquee is not None:
+            self._finish_marquee(event)
+            return
         if self._drag is not None:
             self._drag = None
-            self._redraw()
+            reselect, self._click_reselect = self._click_reselect, None
+            if reselect is not None and not self._drag_moved:
+                self._select(reselect)  # plain click on a member of a group
+            else:
+                self._redraw()
+                if self._drag_moved:
+                    self._show_properties()  # the shapes are pinned now: enables "Auto position"
 
     def _cancel_connect(self) -> None:
         self._connect_from = None
         self.canvas.delete("rubber")
 
     def _nudge(self, dx: int, dy: int, step: int) -> None:
-        if self.diagram and self.selected and self.selected[0] == "node":
-            self._checkpoint(merge_key=f"nudge:{self.selected[1]}")
-            view = self.diagram.nodes[self.selected[1]]
-            view.x += dx * step
-            view.y += dy * step
-            view.pinned = True
+        ids = self._selected_node_ids() if self.diagram else []
+        if ids:
+            self._checkpoint(merge_key="nudge:" + ",".join(sorted(ids)))
+            for sid in ids:
+                view = self.diagram.nodes[sid]
+                view.x += dx * step
+                view.y += dy * step
+                view.pinned = True
             self._set_dirty()
             self._redraw()
 
@@ -317,6 +429,22 @@ class CanvasPanelMixin:
             menu.add_separator()
             menu.add_command(label="Fit to window", command=self.fit)
             menu.add_command(label="Generate workflow (re-layout)", command=self.generate)
+        elif owner[0] == "node" and owner[1] in self.selection and len(self.selection) > 1:
+            # Right-click on a member of a group: actions for the whole group.
+            if owner != self.selected:
+                self.selected = owner
+                self._redraw()
+                self._show_properties()
+            n = len(self.selection)
+            menu.add_command(label=f"Delete {n} steps", command=self._delete_selected_item)
+            menu.add_separator()
+            menu.add_command(label=f"Fill colour of {n} shapes…", command=lambda: self._pick_node_color("fill"))
+            menu.add_command(label=f"Outline colour of {n} shapes…",
+                             command=lambda: self._pick_node_color("outline"))
+            menu.add_command(label=f"Text colour of {n} shapes…", command=lambda: self._pick_node_color("text_color"))
+            menu.add_separator()
+            menu.add_command(label="Reset style", command=self._reset_node_style)
+            menu.add_command(label="Return to auto position", command=self._unpin_node)
         else:
             self._select(owner)
             if owner[0] == "node":
@@ -461,7 +589,14 @@ class CanvasPanelMixin:
         if not self.selected or self.diagram is None:
             return
         kind, ref = self.selected
-        if kind == "node":
+        ids = self._selected_node_ids()
+        if kind == "node" and len(ids) > 1:
+            self._checkpoint()
+            self.steps[:] = [s for s in self.steps if s.id not in self.selection]
+            self.selected = None
+            self._steps_changed()
+            self._set_status(f"Deleted {len(ids)} steps: {', '.join(ids)}.")
+        elif kind == "node":
             step = self._step_by_id(ref)
             if step is None:
                 return
@@ -509,6 +644,7 @@ class CanvasPanelMixin:
             self._after_adjust(refresh_props=False)
 
     def _pick_node_color(self, attr: str) -> None:
+        """Pick a colour for the selected shape(s); the primary shape's colour is the starting point."""
         step = self._selected_step()
         if step is None:
             return
@@ -517,21 +653,24 @@ class CanvasPanelMixin:
         color = colorchooser.askcolor(color=current, parent=self.root)[1]
         if color:
             self._checkpoint()
-            setattr(view, attr, color)
+            for sid in self._selected_node_ids():
+                setattr(self.diagram.nodes[sid], attr, color)
             self._after_adjust()
 
     def _reset_node_style(self) -> None:
-        step = self._selected_step()
-        if step is not None:
+        ids = self._selected_node_ids() if self.diagram is not None else []
+        if ids:
             self._checkpoint()
-            self.diagram.nodes[step.id].reset_style()
+            for sid in ids:
+                self.diagram.nodes[sid].reset_style()
             self._after_adjust()
 
     def _unpin_node(self) -> None:
-        step = self._selected_step()
-        if step is not None:
+        ids = self._selected_node_ids() if self.diagram is not None else []
+        if ids:
             self._checkpoint()
-            self.diagram.nodes[step.id].pinned = False
+            for sid in ids:
+                self.diagram.nodes[sid].pinned = False
             self.diagram.sync(self.steps)
             self._after_adjust()
 

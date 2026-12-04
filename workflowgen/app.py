@@ -32,6 +32,9 @@ class WorkflowApp(TablePanelMixin, CanvasPanelMixin, PropertiesPanelMixin):
         self.zoom = 1.0
         self._drag: tuple[float, float] | None = None  # last pointer position (model coords)
         self._drag_moved = False
+        self.selection: set[str] = set()  # selected step IDs (contains the primary node of ``selected``)
+        self._marquee: tuple[tuple[float, float], bool] | None = None  # rubber band: (start, Ctrl held)
+        self._click_reselect: tuple[str, str] | None = None  # group member pressed: a plain click selects it alone
         self._connect_from: str | None = None  # step id while dragging a new connection
         self._edge_drag: dict | None = None  # dragging a segment ("bend") or the label of the selected arrow
         self._sel_line: LineItem | None = None  # the selected arrow as last drawn

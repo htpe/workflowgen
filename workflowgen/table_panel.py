@@ -129,13 +129,20 @@ class TablePanelMixin:
         menu.tk_popup(event.x_root, event.y_root)
 
     def _on_tree_select(self, _event=None) -> None:
-        index = self._selected_index()
-        if index is not None and index < len(self.steps) and self.diagram is not None:
-            sid = self.steps[index].id
-            if sid in self.diagram.nodes and self.selected != ("node", sid):
-                self.selected = ("node", sid)
-                self._redraw()
-                self._show_properties()
+        if self.diagram is None:
+            return
+        ids = [self.steps[i].id for i in self._selected_indices()
+               if i < len(self.steps) and self.steps[i].id in self.diagram.nodes]
+        if not ids:
+            return
+        primary = self.selected[1] if self.selected and self.selected[0] == "node" and self.selected[1] in ids \
+            else ids[0]
+        if self.selected != ("node", primary) or set(ids) != self.selection:
+            # Several rows selected in the table select their shapes too.
+            self.selected = ("node", primary)
+            self.selection = set(ids)
+            self._redraw()
+            self._show_properties()
 
     def _on_tree_double_click(self, event) -> None:
         if self.tree.identify_region(event.x, event.y) != "cell":
@@ -282,6 +289,7 @@ class TablePanelMixin:
             rename_step(self.steps, old, value)
             if self.diagram is not None:
                 self.diagram.rename_node(old, value)
+                self.selection = {value if sid == old else sid for sid in self.selection}
                 if self.selected == ("node", old):
                     self.selected = ("node", value)
         else:

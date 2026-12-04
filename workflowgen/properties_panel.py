@@ -15,15 +15,40 @@ class PropertiesPanelMixin:
             child.destroy()
         step = self._selected_step()
         if step is not None and self.diagram is not None and step.id in self.diagram.nodes:
-            self._node_properties(step)
+            ids = self._selected_node_ids()
+            if len(ids) > 1:
+                self._group_properties(step, ids)
+            else:
+                self._node_properties(step)
         elif self.selected and self.selected[0] == "edge" and self.diagram is not None:
             self._edge_properties(self.selected[1])
         else:
             self.props.configure(text="Selected item")
             ttk.Label(self.props, foreground="#555", text=(
                 "Click a shape or arrow to adjust it. Drag shapes to move them (arrow keys nudge, Shift = ×10). "
+                "Ctrl+click or drag a box around shapes to select several. "
                 "Double-click to rename; right-click for more options; Delete removes the selection.")).pack(
                 anchor="w")
+
+    def _group_properties(self, step: Step, ids: list[str]) -> None:
+        """Several shapes selected: colours, reset and auto position apply to all of them."""
+        style = self.diagram.node_style(self.diagram.nodes[step.id], step)
+        shown = ", ".join(ids) if len(ids) <= 8 else ", ".join(ids[:8]) + ", …"
+        self.props.configure(text=f"{len(ids)} shapes selected ({shown})")
+        row = ttk.Frame(self.props)
+        row.pack(fill=tk.X)
+        self._color_button(row, "Fill…", style.fill, lambda: self._pick_node_color("fill"))
+        self._color_button(row, "Outline…", style.outline, lambda: self._pick_node_color("outline"))
+        self._color_button(row, "Text…", style.text_color, lambda: self._pick_node_color("text_color"))
+        ttk.Button(row, text="Reset style", command=self._reset_node_style).pack(side=tk.LEFT, padx=(8, 4))
+        auto = ttk.Button(row, text="Auto position", command=self._unpin_node)
+        auto.pack(side=tk.LEFT, padx=(0, 4))
+        if not any(self.diagram.nodes[sid].pinned for sid in ids):
+            auto.state(["disabled"])
+        ttk.Button(row, text=f"Delete {len(ids)} steps", command=self._delete_selected_item).pack(side=tk.LEFT)
+        ttk.Label(self.props, foreground="#555", text=(
+            "Drag any of them or use the arrow keys to move them together. Ctrl+click adds or removes a shape.")).pack(
+            anchor="w", pady=(6, 0))
 
     def _color_button(self, parent, text: str, color: str, command) -> None:
         frame = ttk.Frame(parent)
